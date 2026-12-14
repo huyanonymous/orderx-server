@@ -1,0 +1,67 @@
+// Local Full-Stack Dev Server (mirrors Vercel routing 100% on http://127.0.0.1:3000)
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const envPath = path.join(__dirname, '.env');
+if (fs.existsSync(envPath)) {
+  for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t || t.startsWith('#')) continue;
+    const eq = t.indexOf('=');
+    if (eq === -1) continue;
+    const k = t.slice(0, eq).trim();
+    const v = t.slice(eq + 1).trim().replace(/^["']|["']$/g, '');
+    if (!(k in process.env)) process.env[k] = v;
+  }
+}
+
+import apiRouter from './api/index.js';
+import cronSync from './api/cron/sync.js';
+import tgWebhook from './api/telegram/webhook.js';
+
+const PORT = Number(process.env.PORT || 3000);
+const PUBLIC_DIR = path.join(__dirname, 'public');
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+};
+
+const server = http.createServer(async (req, res) => {
+  const urlObj = new URL(req.url, `http://127.0.0.1:${PORT}`);
+  const pathname = urlObj.pathname;
+
+  if (pathname === '/api/cron/sync') return cronSync(req, res);
+  if (pathname === '/api/telegram/webhook') return tgWebhook(req, res);
+  if (pathname.startsWith('/api/')) return apiRouter(req, res);
+
+  // Serve static assets from public/
+  const safePath = pathname.replace(/\.\./g, '');
+  const fullPath = path.join(PUBLIC_DIR, safePath === '/' ? 'index.html' : safePath);
+  if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
+    const ext = path.extname(fullPath).toLowerCase();
+    res.statusCode = 200;
+    res.setHeader('Content-Type', MIME[ext] || 'application/octet-stream');
+    return fs.createReadStream(fullPath).pipe(res);
+  }
+
+  // SPA fallback -> public/index.html
+  res.statusCode = 200;
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  return fs.createReadStream(path.join(PUBLIC_DIR, 'index.html')).pipe(res);
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`OrderX Full-Stack (Vercel Edition) running at http://127.0.0.1:${PORT}`);
+});

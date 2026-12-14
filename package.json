@@ -1,0 +1,17 @@
+{
+  "name": "orderx-vercel",
+  "version": "2.0.0",
+  "description": "OrderX Complete Full-Stack Deal-Hunting Platform + Realtime ThoSanSale Sync + Admin-Configurable Telegram Bot for GitHub & Vercel",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

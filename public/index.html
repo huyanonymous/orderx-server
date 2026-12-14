@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>OrderX — Nền tảng Săn Sale & Đồng Bộ Realtime</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/assets/css/orderx.css">
+</head>
+<body>
+  <div id="app">
+    <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;color:#2563eb;font-weight:700">
+      Đang khởi động OrderX...
+    </div>
+  </div>
+
+  <div id="ox-modal-root"></div>
+  <div id="ox-lightbox" class="lightbox" onclick="this.classList.remove('open')">
+    <img id="ox-lightbox-img" src="" alt="Preview">
+  </div>
+  <div id="ox-toast-stack" class="toast-stack"></div>
+
+  <script type="module" src="/assets/js/main.js"></script>
+</body>
+</html>
