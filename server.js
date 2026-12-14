@@ -38,7 +38,7 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
-const server = http.createServer(async (req, res) => {
+async function requestHandler(req, res) {
   const urlObj = new URL(req.url, `http://127.0.0.1:${PORT}`);
   const pathname = urlObj.pathname;
 
@@ -60,8 +60,13 @@ const server = http.createServer(async (req, res) => {
   res.statusCode = 200;
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   return fs.createReadStream(path.join(PUBLIC_DIR, 'index.html')).pipe(res);
-});
+}
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`OrderX Full-Stack (Vercel Edition) running at http://127.0.0.1:${PORT}`);
-});
+if (!process.env.VERCEL) {
+  const server = http.createServer(requestHandler);
+  server.listen(PORT, '127.0.0.1', () => {
+    console.log(`OrderX Full-Stack (Vercel Edition) running at http://127.0.0.1:${PORT}`);
+  });
+}
+
+export default requestHandler;
