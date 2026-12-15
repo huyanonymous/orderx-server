@@ -333,8 +333,6 @@ export async function renderTaskDetail(root, taskId) {
     : parsedAddr.rawDetail;
   const hasMultipleStreets = parsedAddr.streets.length > 1;
   const sampleReceiverName = `Nguyễn Văn Đoàn${symbol ? ' ' + symbol : ''}`;
-  const myZaloName = String(OX.user?.zalo_name || '').trim();
-  const myReceiverName = myZaloName && symbol ? `${myZaloName} ${symbol}` : '';
 
   const itemsHtml = (task.order_items || []).map((it) => {
     const qty = Math.max(1, Number(it.quantity || 1));
@@ -415,12 +413,8 @@ export async function renderTaskDetail(root, taskId) {
 
           ${symbol ? `
             <div class="symbol-box">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-                <span style="font-weight:700;font-size:.875rem;color:var(--accent)">Kí hiệu bắt buộc ghi sau Tên người nhận: <strong style="font-size:1rem">${OX.esc(symbol)}</strong></span>
-                <div style="display:flex;gap:6px;flex-wrap:wrap">
-                  <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-sym">Sao chép kí hiệu</button>
-                  ${myReceiverName ? `<button type="button" class="btn btn-primary btn-sm" id="btn-copy-myname">Sao chép: ${OX.esc(myReceiverName)}</button>` : ''}
-                </div>
+              <div style="font-weight:700;font-size:.875rem;color:var(--accent);margin-bottom:6px">
+                Kí hiệu bắt buộc ghi sau Tên người nhận: <strong style="font-size:1rem">${OX.esc(symbol)}</strong>
               </div>
               <div style="font-size:.8125rem;color:var(--text-secondary);line-height:1.55">
                 • Cách ghi tên khi đặt hàng: <strong>[Tên người đặt] + ${OX.esc(symbol)}</strong><br>
@@ -512,8 +506,6 @@ export async function renderTaskDetail(root, taskId) {
   refreshSuggestedAddr();
   document.getElementById('btn-rand-addr')?.addEventListener('click', refreshSuggestedAddr);
   document.getElementById('btn-copy-addr')?.addEventListener('click', () => OX.copy(document.getElementById('gen-addr-txt')?.textContent?.trim() || '', 'Đã sao chép địa chỉ gợi ý'));
-  document.getElementById('btn-copy-sym')?.addEventListener('click', () => OX.copy(symbol, `Đã sao chép kí hiệu ${symbol}`));
-  document.getElementById('btn-copy-myname')?.addEventListener('click', () => OX.copy(myReceiverName, `Đã sao chép tên nhận hàng: ${myReceiverName}`));
   document.querySelectorAll('[data-copy-link]').forEach((b) => b.addEventListener('click', () => OX.copy(b.dataset.copyLink, 'Đã sao chép đường dẫn sản phẩm')));
   document.querySelectorAll('[data-lb]').forEach((el) => el.addEventListener('click', () => OX.openLightbox(el.dataset.lb)));
 
