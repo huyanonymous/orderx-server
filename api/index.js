@@ -50,6 +50,7 @@ import {
   testThoSanSaleConnection,
 } from '../lib/sync.js';
 import {
+  deleteTrackedTelegramMessages,
   dispatchTelegramEvent,
   fetchBotInfo,
   getPublicOrigin,
@@ -877,12 +878,25 @@ export default async function handler(req, res) {
     const mDel = routePath.match(/^\/submissions\/(\d+)\/delete$/);
     if (mDel && method === 'POST') {
       const id = Number(mDel[1]);
+      let tgSyncSnapshot = null;
+      let msgsToDelete = [];
       await mutateState((st) => {
         const s = st.submissions.find((x) => x.id === id && x.user_id === user.id && !x.is_deleted);
         if (!s) throw new Error('Không tìm thấy bài nộp');
         if (s.status === 'completed') throw new Error('Không thể xóa đơn đã hoàn thành đối soát');
         s.is_deleted = true;
+        s.deleted_at = nowIso();
+        if (Array.isArray(s.tg_admin_messages) && s.tg_admin_messages.length > 0) {
+          msgsToDelete = [...s.tg_admin_messages];
+          s.tg_admin_messages = [];
+          tgSyncSnapshot = { sync_settings: st.sync_settings };
+        }
+        emitRealtime(st, { type: 'submission_updated', scope: `user:${user.id}`, payload: { submission_id: s.id, deleted: true } });
+        emitRealtime(st, { type: 'admin_refresh', scope: 'admin', payload: { entity: 'submissions', id: s.id } });
       });
+      if (tgSyncSnapshot && msgsToDelete.length > 0) {
+        await deleteTrackedTelegramMessages(tgSyncSnapshot, msgsToDelete).catch(() => {});
+      }
       return json(res, 200, { message: 'Đã xóa bài nộp' });
     }
 
@@ -1366,6 +1380,7 @@ export default async function handler(req, res) {
       if (routePath === '/admin/submissions' && method === 'GET') {
         const filter = parsedUrl.searchParams.get('filter') || 'all';
         const list = (state.submissions || []).filter((s) => {
+          if (filter === 'deleted') return Boolean(s.is_deleted);
           if (s.is_deleted) return false;
           if (filter === 'pending') return s.status === 'pending' && !s.is_admin_approved;
           if (filter === 'approved') return s.is_admin_approved && (s.status === 'pending' || s.status === 'exported_for_review');
@@ -1377,6 +1392,21 @@ export default async function handler(req, res) {
           username: (state.users.find((u) => u.id === s.user_id) || {}).username || 'user',
         }));
         return json(res, 200, { submissions: list });
+      }
+
+      const mAdmSubRestore = routePath.match(/^\/admin\/submissions\/(\d+)\/restore$/);
+      if (mAdmSubRestore && method === 'POST') {
+        const id = Number(mAdmSubRestore[1]);
+        const restored = await mutateState((st) => {
+          const s = st.submissions.find((x) => Number(x.id) === id && x.is_deleted);
+          if (!s) throw new Error('Không tìm thấy bài nộp đã xóa');
+          s.is_deleted = false;
+          s.deleted_at = null;
+          emitRealtime(st, { type: 'submission_updated', scope: `user:${s.user_id}`, payload: { submission: s } });
+          emitRealtime(st, { type: 'admin_refresh', scope: 'admin', payload: { entity: 'submissions', id: s.id } });
+          return s;
+        });
+        return json(res, 200, { message: `Đã khôi phục bài nộp #${id}`, submission: restored });
       }
 
       const mAdmSub = routePath.match(/^\/admin\/submissions\/(\d+)\/review$/);

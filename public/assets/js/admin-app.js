@@ -411,7 +411,7 @@ async function viewSubmissions(view) {
     </div>
     <div class="toolbar">
       <div class="pill-group" id="sub-pills">
-        ${[['all', 'Tất cả'], ['pending', 'Chờ duyệt'], ['approved', 'Đã duyệt / Báo giao'], ['completed', 'Hoàn thành'], ['rejected', 'Từ chối']].map(([k, l]) => `<button type="button" class="pill-btn ${ADM.subFilter === k ? 'active' : ''}" data-sf="${k}">${l}</button>`).join('')}
+        ${[['all', 'Tất cả'], ['pending', 'Chờ duyệt'], ['approved', 'Đã duyệt / Báo giao'], ['completed', 'Hoàn thành'], ['rejected', 'Từ chối'], ['deleted', 'User đã xóa']].map(([k, l]) => `<button type="button" class="pill-btn ${ADM.subFilter === k ? 'active' : ''}" data-sf="${k}">${l}</button>`).join('')}
       </div>
     </div>
     <div id="adm-sub-body" style="display:flex;flex-direction:column;gap:12px"></div>
@@ -428,7 +428,8 @@ async function viewSubmissions(view) {
     }
     box.innerHTML = list.map((s) => {
       const imgs = (s.proof_images || []).concat(s.delivery_images || []).map((u) => `<img src="${ADM.esc(u)}" alt="Bằng chứng" onclick="ADM.openLightbox('${ADM.esc(u)}')" style="width:52px;height:52px;border-radius:8px;object-fit:cover;cursor:zoom-in;border:1px solid var(--line)">`).join('');
-      const stCls = s.status === 'completed' ? 'badge-ok' : (s.status === 'rejected' ? 'badge-danger' : (s.status === 'exported_for_review' ? 'badge-accent' : 'badge-warn'));
+      const stCls = s.is_deleted ? 'badge-neutral' : (s.status === 'completed' ? 'badge-ok' : (s.status === 'rejected' ? 'badge-danger' : (s.status === 'exported_for_review' ? 'badge-accent' : 'badge-warn')));
+      const stLabel = s.is_deleted ? 'User đã xóa' : s.status;
       return `
         <article class="panel panel-tight" style="display:flex;flex-direction:column;gap:10px">
           <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap">
@@ -436,7 +437,7 @@ async function viewSubmissions(view) {
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px">
                 <strong>@${ADM.esc(s.username)}</strong>
                 <span class="platform-pill">${ADM.esc(ADM.platLabel(s.platform_snapshot))}</span>
-                <span class="badge ${stCls}">${ADM.esc(s.status)}</span>
+                <span class="badge ${stCls}">${ADM.esc(stLabel)}</span>
                 <span class="mono text-muted" style="font-size:.75rem">#${s.id} • ${ADM.esc(s.created_at)}</span>
               </div>
               <div style="font-weight:700">${ADM.esc(s.task_title_snapshot)}</div>
@@ -453,14 +454,25 @@ async function viewSubmissions(view) {
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
             <div style="display:flex;gap:6px;flex-wrap:wrap">${imgs || '<span class="text-muted" style="font-size:.75rem">Không có ảnh đính kèm</span>'}</div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
-              ${s.status !== 'completed' && !s.is_admin_approved ? `<button type="button" class="btn btn-secondary btn-sm" data-rv="${s.id}|approve|0">Duyệt sơ bộ</button>` : ''}
-              ${s.status !== 'completed' ? `<button type="button" class="btn btn-ok btn-sm" data-rv="${s.id}|complete|${Math.round(Number(s.estimated_earning || 0))}">Hoàn tất & Cộng ví</button>` : ''}
-              ${s.status !== 'completed' && s.status !== 'rejected' ? `<button type="button" class="btn btn-danger btn-sm" data-rv="${s.id}|reject|0">Từ chối</button>` : ''}
+              ${s.is_deleted
+                ? `<button type="button" class="btn btn-primary btn-sm" data-restore="${s.id}">Khôi phục bài nộp</button>`
+                : `${s.status !== 'completed' && !s.is_admin_approved ? `<button type="button" class="btn btn-secondary btn-sm" data-rv="${s.id}|approve|0">Duyệt sơ bộ</button>` : ''}
+                   ${s.status !== 'completed' ? `<button type="button" class="btn btn-ok btn-sm" data-rv="${s.id}|complete|${Math.round(Number(s.estimated_earning || 0))}">Hoàn tất & Cộng ví</button>` : ''}
+                   ${s.status !== 'completed' && s.status !== 'rejected' ? `<button type="button" class="btn btn-danger btn-sm" data-rv="${s.id}|reject|0">Từ chối</button>` : ''}`}
             </div>
           </div>
         </article>
       `;
     }).join('');
+
+    box.querySelectorAll('[data-restore]').forEach((b) => b.addEventListener('click', async () => {
+      try {
+        const res = await ADM.api(`/api/admin/submissions/${b.dataset.restore}/restore`, { method: 'POST' });
+        ADM.toast(res.message, 'success');
+        loadList();
+        refreshOverviewBadges();
+      } catch (err) { ADM.toast(err.message, 'error'); }
+    }));
 
     box.querySelectorAll('[data-rv]').forEach((b) => b.addEventListener('click', async () => {
       const [id, action, def] = b.dataset.rv.split('|');
