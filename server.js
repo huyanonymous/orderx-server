@@ -1,4 +1,4 @@
-// Local Full-Stack Dev Server (mirrors Vercel routing 100% on http://127.0.0.1:3000)
+// Full-Stack OrderX Node Server — Native WebSocket (/ws) + Background Sync Worker + Dedicated /admin Panel
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,8 +19,8 @@ if (fs.existsSync(envPath)) {
 }
 
 import apiRouter from './api/index.js';
-import cronSync from './api/cron/sync.js';
-import tgWebhook from './api/telegram/webhook.js';
+import { attachWebSocketServer } from './lib/realtime.js';
+import { maybeAutoSync } from './lib/sync.js';
 
 const PORT = Number(process.env.PORT || 3000);
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -42,8 +42,6 @@ async function requestHandler(req, res) {
   const urlObj = new URL(req.url, `http://127.0.0.1:${PORT}`);
   const pathname = urlObj.pathname;
 
-  if (pathname === '/api/cron/sync') return cronSync(req, res);
-  if (pathname === '/api/telegram/webhook') return tgWebhook(req, res);
   if (pathname.startsWith('/api/')) return apiRouter(req, res);
 
   // Serve static assets from public/
@@ -56,7 +54,14 @@ async function requestHandler(req, res) {
     return fs.createReadStream(fullPath).pipe(res);
   }
 
-  // SPA fallback -> public/index.html
+  // Standalone Dedicated Admin Panel (/admin & /admin/* -> public/admin.html)
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    return fs.createReadStream(path.join(PUBLIC_DIR, 'admin.html')).pipe(res);
+  }
+
+  // User App SPA fallback -> public/index.html
   res.statusCode = 200;
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   return fs.createReadStream(path.join(PUBLIC_DIR, 'index.html')).pipe(res);
@@ -64,9 +69,14 @@ async function requestHandler(req, res) {
 
 if (!process.env.VERCEL) {
   const server = http.createServer(requestHandler);
+  attachWebSocketServer(server);
   server.listen(PORT, '127.0.0.1', () => {
-    console.log(`OrderX Full-Stack (Vercel Edition) running at http://127.0.0.1:${PORT}`);
+    console.log(`OrderX v4 (WS + Standalone Admin) running at http://127.0.0.1:${PORT}`);
   });
+  // Decoupled background sync loop (never blocks tab switches or HTTP requests!)
+  setInterval(() => {
+    maybeAutoSync(null, { maxWaitMs: 0 }).catch(() => {});
+  }, 15000);
 }
 
 export default requestHandler;

@@ -2,7 +2,9 @@
   "version": 2,
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index?path=$1" },
-    { "source": "/((?!api/|assets/|favicon\\.ico).*)", "destination": "/index.html" }
+    { "source": "/admin", "destination": "/admin.html" },
+    { "source": "/admin/(.*)", "destination": "/admin.html" },
+    { "source": "/((?!api/|assets/|admin\\.html|favicon\\.ico).*)", "destination": "/index.html" }
   ],
   "crons": [
     {

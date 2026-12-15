@@ -1,8 +1,7 @@
-// OrderX SPA Main Entry & History API Router
+// OrderX v4 User App Entry & Instant Router (Admin lives strictly at /admin.html)
 import { OX } from './core.js';
 import { renderGuide, renderLanding, renderLogin, renderRegister } from './views-public.js';
 import { renderBankInfo, renderHistory, renderProfile, renderReferrals, renderSupport, renderTaskDetail, renderTasks, renderWithdrawals } from './views-user.js';
-import { renderAdmin } from './views-admin.js';
 
 const root = document.getElementById('app');
 
@@ -12,18 +11,17 @@ async function bootstrapSession() {
     if (res.ok) {
       const data = await res.json();
       OX.user = data.user || null;
-      OX.sync = data.sync || null;
       OX.community = data.community || {};
+      OX.settings = { ...OX.settings, ...(data.settings || {}) };
       OX.banks = data.banks || [];
       OX.ranks = data.ranks || {};
-      if (OX.user) OX.startPoller();
+      OX.latestEventId = Number(data.latest_event_id || 0);
+      if (OX.user) OX.startRealtime();
     } else {
       OX.user = null;
-      OX.sync = null;
     }
   } catch {
     OX.user = null;
-    OX.sync = null;
   }
 }
 
@@ -37,11 +35,13 @@ async function renderRoute(pathname, push = false) {
 
   const cleanPath = pathname.split('?')[0].split('#')[0].replace(/\/+$/, '') || '/';
 
-  // Referral redirect /ref/CODE -> /register?ref=CODE
-  const mRef = cleanPath.match(/^\/ref\/([A-Za-z0-9_-]+)$/);
-  if (mRef) {
-    return renderRoute(`/register?ref=${encodeURIComponent(mRef[1].toUpperCase())}`, true);
+  if (cleanPath === '/admin' || cleanPath.startsWith('/admin/')) {
+    window.location.href = cleanPath;
+    return;
   }
+
+  const mRef = cleanPath.match(/^\/ref\/([A-Za-z0-9_-]+)$/);
+  if (mRef) return renderRoute(`/register?ref=${encodeURIComponent(mRef[1].toUpperCase())}`, true);
 
   if (cleanPath === '/' || cleanPath === '/home') return renderLanding(root);
   if (cleanPath === '/guide' || cleanPath === '/huong-dan') return renderGuide(root);
@@ -54,7 +54,6 @@ async function renderRoute(pathname, push = false) {
     return renderRegister(root);
   }
 
-  // Protected routes
   if (!OX.user) return renderRoute('/login', true);
 
   if (cleanPath === '/tasks') return renderTasks(root);
@@ -66,10 +65,6 @@ async function renderRoute(pathname, push = false) {
   if (cleanPath === '/support') return renderSupport(root);
   if (cleanPath === '/profile') return renderProfile(root);
   if (cleanPath === '/profile/bank-info') return renderBankInfo(root);
-  if (cleanPath === '/admin' || cleanPath.startsWith('/admin/')) {
-    if (OX.user.role !== 'admin') return renderRoute('/tasks', true);
-    return renderAdmin(root);
-  }
 
   return renderLanding(root);
 }

@@ -1,5 +1,7 @@
-// Unified OrderX Vercel Serverless API Router (Strict User/Admin Isolation, 68+ Banks, Self-Healing Sync, 2-Channel Node.js Bot)
-import { BUSINESS, isValidBankName, RANKS, VN_BANKS } from '../lib/banks.js';
+// Unified OrderX v4 Serverless API Router
+// Features: Instant Zero-Sync-Blocking /tasks, Live SSE Stream (/api/realtime/stream),
+// Dynamic Business Settings (/api/admin/settings), 68+ Banks, Strict User/Admin Isolation, 2-Channel Node.js Bot
+import { isValidBankName, VN_BANKS } from '../lib/banks.js';
 import {
   clearSessionCookie,
   decryptSecret,
@@ -13,7 +15,9 @@ import {
   verifySessionToken,
 } from '../lib/crypto.js';
 import {
+  getDynamicRanks,
   getStorageMode,
+  getSystemSettings,
   loadMediaFile,
   mutateState,
   nextId,
@@ -28,6 +32,11 @@ import {
   processWithdrawalAction,
   reviewSubmissionAction,
 } from '../lib/actions.js';
+import {
+  emitRealtime,
+  getEventsSince,
+  subscribeMemory,
+} from '../lib/realtime.js';
 import {
   detectPlatform,
   fetchLiveSlotStatus,
@@ -92,14 +101,12 @@ function getCurrentUser(state, req) {
   return u || null;
 }
 
-// Strict isolation: normal users NEVER receive upstream external_source / external_task_id / base_target_price!
 function formatTaskForClient(t, accSet = new Set(), subSet = new Set(), isAdmin = false) {
   const effective = t.local_price_override != null ? Number(t.local_price_override) : Number(t.effective_target_price || 0);
   const imgs = (t.template_images || []).map((img) => ({
     ...img,
     proxy_url: img?.url && String(img.url).includes('thosansale.com') ? `/api/media-proxy?url=${encodeURIComponent(img.url)}` : (img?.url || ''),
   }));
-  // Strip raw upstream URL from user-facing payload when proxied
   const cleanImgs = isAdmin ? imgs : imgs.map((im) => ({
     id: im.id,
     caption: im.caption || '',
@@ -154,7 +161,7 @@ function getVisibleTasks(state, userId, isAdmin = false) {
 
   const accSet = new Set((state.task_acceptances || []).filter((a) => Number(a.user_id) === Number(userId)).map((a) => Number(a.task_id)));
   const subSet = new Set((state.submissions || []).filter((s) => Number(s.user_id) === Number(userId) && !s.is_deleted).map((s) => Number(s.task_id)));
-  const latestEventId = (state.sync_events || []).reduce((m, e) => Math.max(m, Number(e.id || 0)), 0);
+  const latestEventId = (state.realtime_events || []).reduce((m, e) => Math.max(m, Number(e.id || 0)), 0);
 
   const payload = {
     tasks: rows.map((r) => formatTaskForClient(r, accSet, subSet, isAdmin)),
@@ -210,7 +217,7 @@ export default async function handler(req, res) {
       }
     }
 
-    // ==================== PUBLIC WEBHOOK & CRON ENDPOINTS (MUST RUN BEFORE AUTH GUARD!) ====================
+    // ==================== PUBLIC WEBHOOK & CRON (BEFORE AUTH GUARD!) ====================
     if (routePath === '/telegram/webhook') {
       if (method !== 'POST') {
         return json(res, 200, { ok: true, message: 'OrderX Telegram Bot Webhook Ready' });
@@ -234,25 +241,26 @@ export default async function handler(req, res) {
       }
     }
 
-    // ==================== PUBLIC OVERVIEW & CONFIG (100% CLEAN USER-SAFE) ====================
+    // ==================== PUBLIC OVERVIEW & CONFIG ====================
     if (routePath === '/public/overview' && method === 'GET') {
       const state = await readState();
       const visible = getVisibleTasks(state, 0, false);
       const links = getPublicCommunityLinks(state.sync_settings);
+      const sys = getSystemSettings(state);
       return json(res, 200, {
         active_count: visible.tasks.length,
-        user_count: 10420 + (state.users || []).length,
         bank_count: VN_BANKS.length,
-        preview_tasks: visible.tasks.slice(0, 4),
+        preview_tasks: visible.tasks.slice(0, 5),
         banks: VN_BANKS,
-        ranks: RANKS,
+        ranks: getDynamicRanks(state),
+        settings: sys,
         telegram_bot_url: links.telegram_bot_url,
         zalo_group_url: links.zalo_group_url,
         me: sanitizeUser(getCurrentUser(state, req)),
       });
     }
 
-    // ==================== AUTHENTICATION (CLASSIC PASSWORD ONLY — ZERO DEMO, ZERO OTP) ====================
+    // ==================== AUTHENTICATION (CLASSIC PASSWORD ONLY) ====================
     if (routePath === '/auth/register' && method === 'POST') {
       const d = await readJson(req);
       const username = String(d.username || '').trim();
@@ -263,13 +271,15 @@ export default async function handler(req, res) {
       const role = d.role === 'team_leader' ? 'team_leader' : 'user';
       const refCode = String(d.referrer_code || '').trim().toUpperCase();
 
-      if (!/^[a-zA-Z0-9_]{3,32}$/.test(username)) return json(res, 422, { error: 'Tên đăng nhập 3–32 ký tự, viết liền không dấu và không khoảng trắng' });
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json(res, 422, { error: 'Email không hợp lệ' });
+      if (!/^[a-zA-Z0-9_]{3,32}$/.test(username)) return json(res, 422, { error: 'Tên đăng nhập gồm 3–32 ký tự viết liền, không dấu' });
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json(res, 422, { error: 'Địa chỉ email không hợp lệ' });
       if (password.length < 6) return json(res, 422, { error: 'Mật khẩu tối thiểu 6 ký tự' });
-      if (password !== confirm) return json(res, 422, { error: 'Mật khẩu xác nhận không khớp' });
+      if (password !== confirm) return json(res, 422, { error: 'Mật khẩu xác nhận chưa khớp' });
 
       let tgState = null;
       const created = await mutateState((state) => {
+        const sys = getSystemSettings(state);
+        if (!sys.registration_enabled) throw new Error('Hệ thống hiện tạm khóa đăng ký tài khoản mới');
         if (state.users.some((u) => u.username.toLowerCase() === username.toLowerCase() || u.email.toLowerCase() === email)) {
           throw new Error('Tên đăng nhập hoặc Email đã tồn tại');
         }
@@ -291,14 +301,15 @@ export default async function handler(req, res) {
           is_active: true, created_at: nowIso(),
         };
         state.users.push(user);
-        addNotification(state, id, 'Chào mừng gia nhập OrderX!', 'Liên kết tài khoản ngân hàng trong Hồ sơ và bắt đầu nhận kèo săn sale ngay!', 'success', '/profile/bank-info');
+        addNotification(state, id, 'Chào mừng gia nhập OrderX', 'Liên kết tài khoản ngân hàng trong Hồ sơ để sẵn sàng rút tiền công.', 'success', '/profile/bank-info');
+        emitRealtime(state, { type: 'admin_refresh', scope: 'admin', payload: { entity: 'users', id } });
         tgState = state;
         return user;
       });
 
       if (tgState) await dispatchTelegramEvent(tgState, 'new_user', { username, role, zalo_phone: zaloPhone }, req, false).catch(() => {});
       setSessionCookie(res, signSessionToken({ uid: created.id, role: created.role }), req);
-      return json(res, 201, { message: 'Đăng ký thành công!', user: sanitizeUser(created), redirect: '/tasks' });
+      return json(res, 201, { message: 'Tạo tài khoản thành công', user: sanitizeUser(created), redirect: '/tasks' });
     }
 
     if (routePath === '/auth/login' && method === 'POST') {
@@ -321,22 +332,107 @@ export default async function handler(req, res) {
       return json(res, 200, { message: 'Đã đăng xuất', redirect: '/login' });
     }
 
+    if (routePath === '/auth/me' && method === 'GET') {
+      const state = await readState();
+      const meUser = getCurrentUser(state, req);
+      if (!meUser) {
+        return json(res, 200, {
+          authenticated: false,
+          user: null,
+          settings: getSystemSettings(state),
+          community: getPublicCommunityLinks(state.sync_settings),
+        });
+      }
+      const mePayload = {
+        authenticated: true,
+        user: sanitizeUser(meUser),
+        banks: VN_BANKS,
+        ranks: getDynamicRanks(state),
+        settings: getSystemSettings(state),
+        community: getPublicCommunityLinks(state.sync_settings),
+        latest_event_id: (state.realtime_events || []).reduce((m, e) => Math.max(m, Number(e.id || 0)), 0),
+      };
+      if (meUser.role === 'admin') mePayload.sync = sanitizeSyncSettings(state.sync_settings);
+      return json(res, 200, mePayload);
+    }
+
     // ==================== AUTH GUARD FOR ALL REMAINING ROUTES ====================
     const state = await readState();
     const user = getCurrentUser(state, req);
     if (!user) return json(res, 401, { error: 'Vui lòng đăng nhập để tiếp tục' });
     const isAdmin = user.role === 'admin';
 
-    if (routePath === '/auth/me' && method === 'GET') {
-      const mePayload = {
-        user: sanitizeUser(user),
-        banks: VN_BANKS,
-        ranks: RANKS,
-        community: getPublicCommunityLinks(state.sync_settings),
+    // ==================== PERSISTENT SSE REALTIME STREAM (WORKS ON VERCEL & NODE!) ====================
+    if (routePath === '/realtime/stream' && method === 'GET') {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+
+      let cursor = Math.max(0, Number(parsedUrl.searchParams.get('since') || req.headers['last-event-id'] || 0));
+      let closed = false;
+      const sendSse = (eventName, data, id = null) => {
+        if (closed || res.writableEnded) return;
+        let frame = '';
+        if (id != null) frame += `id: ${id}\n`;
+        frame += `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
+        try { res.write(frame); } catch { closed = true; }
       };
-      // ONLY expose sync config metadata to Admin!
-      if (isAdmin) mePayload.sync = sanitizeSyncSettings(state.sync_settings);
-      return json(res, 200, mePayload);
+
+      res.write('retry: 2000\n\n');
+
+      // Kick off background sync non-blockingly so stream never stalls
+      maybeAutoSync(req, { maxWaitMs: 0 }).catch(() => {});
+
+      const initBatch = getEventsSince(state, cursor, user.id, user.role);
+      cursor = initBatch.latestId;
+      sendSse('hello', { transport: 'sse', latest_id: cursor });
+      for (const evt of initBatch.events) {
+        sendSse('orderx', evt, evt.id);
+      }
+
+      const unsub = subscribeMemory(user.id, user.role, (evt) => {
+        if (Number(evt.id) > cursor) {
+          cursor = Number(evt.id);
+          sendSse('orderx', evt, evt.id);
+        }
+      });
+
+      // Cross-instance Postgres check every 2.2s for up to 22s (safe within Vercel serverless duration)
+      const isPg = getStorageMode() === 'postgres';
+      let ticks = 0;
+      const timer = setInterval(async () => {
+        if (closed || res.writableEnded) return;
+        ticks++;
+        try {
+          if (isPg) {
+            const fresh = await readState();
+            const batch = getEventsSince(fresh, cursor, user.id, user.role);
+            if (batch.events.length > 0) {
+              cursor = batch.latestId;
+              for (const evt of batch.events) sendSse('orderx', evt, evt.id);
+            } else {
+              res.write(': ping\n\n');
+            }
+          } else {
+            res.write(': ping\n\n');
+          }
+          if (ticks % 6 === 0) maybeAutoSync(req, { maxWaitMs: 0 }).catch(() => {});
+        } catch {}
+        if (ticks >= 10) {
+          clearInterval(timer);
+          unsub();
+          if (!res.writableEnded) res.end();
+        }
+      }, 2200);
+
+      req.on('close', () => {
+        closed = true;
+        clearInterval(timer);
+        unsub();
+      });
+      return;
     }
 
     // ==================== PROFILE & BANK INFO ====================
@@ -362,7 +458,7 @@ export default async function handler(req, res) {
         }
         return u;
       });
-      return json(res, 200, { message: 'Đã cập nhật hồ sơ!', user: sanitizeUser(updated) });
+      return json(res, 200, { message: 'Đã cập nhật hồ sơ', user: sanitizeUser(updated) });
     }
 
     if (routePath === '/profile/change-password' && method === 'POST') {
@@ -373,7 +469,7 @@ export default async function handler(req, res) {
         const u = st.users.find((x) => x.id === user.id);
         u.password_hash = hashPassword(String(d.new_password));
       });
-      return json(res, 200, { message: 'Đổi mật khẩu thành công!' });
+      return json(res, 200, { message: 'Đổi mật khẩu thành công' });
     }
 
     if (routePath === '/profile/bank-requests' && method === 'GET') {
@@ -387,7 +483,7 @@ export default async function handler(req, res) {
       const acc = String(d.requested_account_number || '').replace(/\s+/g, '');
       const bank = String(d.requested_bank_name || '').trim();
       const branch = String(d.requested_bank_branch || '').trim();
-      if (holder.length < 3) return json(res, 422, { error: 'Chủ tài khoản không hợp lệ (viết IN HOA không dấu)' });
+      if (holder.length < 3) return json(res, 422, { error: 'Chủ tài khoản phải viết IN HOA không dấu (tối thiểu 3 ký tự)' });
       if (!/^[0-9]{6,20}$/.test(acc)) return json(res, 422, { error: 'Số tài khoản chỉ gồm 6–20 chữ số' });
       if (!isValidBankName(bank)) return json(res, 422, { error: 'Vui lòng chọn ngân hàng hợp lệ trong danh sách' });
       if (branch.length < 2) return json(res, 422, { error: 'Vui lòng nhập tên chi nhánh' });
@@ -395,7 +491,7 @@ export default async function handler(req, res) {
       let tgState = null;
       const reqItem = await mutateState((st) => {
         if (st.payment_info_requests.some((r) => r.user_id === user.id && r.status === 'pending')) {
-          throw new Error('Bạn đang có một yêu cầu đổi ngân hàng đang chờ xét duyệt');
+          throw new Error('Bạn đang có một yêu cầu đổi ngân hàng đang chờ duyệt');
         }
         const item = {
           id: nextId(st, 'bankReqs'), user_id: user.id,
@@ -404,26 +500,24 @@ export default async function handler(req, res) {
           status: 'pending', admin_notes: '', processed_at: null, created_at: nowIso(),
         };
         st.payment_info_requests.push(item);
+        emitRealtime(st, { type: 'admin_refresh', scope: 'admin', payload: { entity: 'banks', id: item.id } });
         tgState = st;
         return item;
       });
       if (tgState) {
         await dispatchTelegramEvent(
-          tgState,
-          'new_bank_request',
+          tgState, 'new_bank_request',
           { request_id: reqItem.id, username: user.username, bank_name: bank, account_number: acc, holder_name: holder, branch },
-          req,
-          false
+          req, false
         ).catch(() => {});
       }
-      return json(res, 201, { message: 'Đã gửi yêu cầu cập nhật ngân hàng!', request: reqItem });
+      return json(res, 201, { message: 'Đã gửi yêu cầu xác minh ngân hàng', request: reqItem });
     }
 
-    // ==================== TASKS & REALTIME POLL (NON-BLOCKING & USER-ISOLATED) ====================
+    // ==================== TASKS (INSTANT ZERO-BLOCKING READ!) ====================
     if (routePath === '/tasks' && method === 'GET') {
-      await maybeAutoSync(req, { maxWaitMs: 2200 });
-      const fresh = await readState();
-      return json(res, 200, getVisibleTasks(fresh, user.id, isAdmin));
+      // NEVER block tab switches on upstream sync — background worker / WS / SSE handles sync!
+      return json(res, 200, getVisibleTasks(state, user.id, isAdmin));
     }
 
     const mTaskDetail = routePath.match(/^\/tasks\/(\d+)$/);
@@ -446,7 +540,7 @@ export default async function handler(req, res) {
           st.task_acceptances.push({ user_id: user.id, task_id: id, accepted_at: nowIso() });
         }
       });
-      return json(res, 200, { message: 'Đã nhận nhiệm vụ thành công!', task_id: id, is_accepted: true });
+      return json(res, 200, { message: 'Đã nhận nhiệm vụ', task_id: id, is_accepted: true });
     }
 
     const mTaskSlots = routePath.match(/^\/tasks\/(\d+)\/slot-status$/);
@@ -461,35 +555,26 @@ export default async function handler(req, res) {
     }
 
     if (routePath === '/realtime/poll' && method === 'GET') {
-      // Non-blocking background sync with short race window so user polls stay ultra-snappy!
-      await maybeAutoSync(req, { maxWaitMs: 1400 });
-      const fresh = await readState();
-      const freshUser = fresh.users.find((u) => u.id === user.id) || user;
+      const freshUser = state.users.find((u) => u.id === user.id) || user;
       const since = Math.max(0, Number(parsedUrl.searchParams.get('since') || 0));
-      const events = (fresh.sync_events || []).filter((e) => Number(e.id) > since).slice(-50);
-      const latestId = (fresh.sync_events || []).reduce((m, e) => Math.max(m, Number(e.id || 0)), 0);
-      const unreadNotif = (fresh.notifications || []).filter((n) => n.user_id === user.id && !n.is_read).length;
-      const userRoom = (fresh.support_rooms || []).find((r) => r.user_id === user.id);
+      const { latestId, events } = getEventsSince(state, since, user.id, user.role);
+      const unreadNotif = (state.notifications || []).filter((n) => n.user_id === user.id && !n.is_read).length;
+      const userRoom = (state.support_rooms || []).find((r) => r.user_id === user.id);
       const unreadChat = userRoom
-        ? (fresh.support_messages || []).filter((m) => m.room_id === userRoom.id && m.sender_role === 'admin' && !m.is_read_by_user).length
+        ? (state.support_messages || []).filter((m) => m.room_id === userRoom.id && m.sender_role === 'admin' && !m.is_read_by_user).length
         : 0;
-      const vis = getVisibleTasks(fresh, user.id, isAdmin);
-      const out = {
+      return json(res, 200, {
         latest_event_id: latestId,
         events,
         unread_notifications: unreadNotif,
         unread_support: unreadChat,
         user_balance: Number(freshUser.balance || 0),
-        community: vis.community,
-      };
-      if (isAdmin && vis.sync) out.sync = vis.sync;
-      if (parsedUrl.searchParams.get('include_tasks') === '1' && events.length > 0) {
-        out.tasks = vis.tasks;
-      }
-      return json(res, 200, out);
+        community: getPublicCommunityLinks(state.sync_settings),
+        ...(isAdmin ? { sync: sanitizeSyncSettings(state.sync_settings) } : {}),
+      });
     }
 
-    // ==================== SUBMISSIONS (ALERTS SENT PRIVATELY TO ADMIN WITH 1-TAP APPROVAL!) ====================
+    // ==================== SUBMISSIONS ====================
     if (routePath === '/submissions' && method === 'POST') {
       const d = await readJson(req);
       const taskId = Number(d.task_id || 0);
@@ -498,8 +583,8 @@ export default async function handler(req, res) {
       const userNote = String(d.user_note || '').trim();
       const imgDataUrls = Array.isArray(d.images) ? d.images : [];
 
-      if (!orderCode) return json(res, 422, { error: 'Mã đơn hàng là bắt buộc' });
-      if (purchasePrice <= 0) return json(res, 422, { error: 'Giá mua phải lớn hơn 0 VNĐ' });
+      if (!orderCode) return json(res, 422, { error: 'Vui lòng nhập mã đơn hàng' });
+      if (purchasePrice <= 0) return json(res, 422, { error: 'Giá mua phải lớn hơn 0 ₫' });
       if (imgDataUrls.length === 0) return json(res, 422, { error: 'Vui lòng tải lên ít nhất 1 ảnh bằng chứng đơn hàng' });
       if (imgDataUrls.length > 10) return json(res, 422, { error: 'Tối đa 10 ảnh mỗi đơn hàng' });
 
@@ -512,7 +597,7 @@ export default async function handler(req, res) {
         const task = st.tasks.find((t) => Number(t.id) === taskId && t.status === 'active');
         if (!task) throw new Error('Nhiệm vụ không tồn tại hoặc đã kết thúc');
         if (st.submissions.some((s) => !s.is_deleted && s.status !== 'rejected' && s.order_code.toLowerCase() === orderCode.toLowerCase())) {
-          throw new Error('Mã đơn hàng này đã được nộp trên hệ thống OrderX');
+          throw new Error('Mã đơn hàng này đã được nộp trên hệ thống');
         }
         const targetPrice = task.local_price_override != null ? Number(task.local_price_override) : Number(task.effective_target_price || 0);
         const bonus = Number(task.bonus || 0);
@@ -536,25 +621,22 @@ export default async function handler(req, res) {
         if (task.external_source !== 'thosansale' && task.remaining_submissions != null && task.remaining_submissions > 0) {
           task.remaining_submissions = Math.max(0, task.remaining_submissions - 1);
           if (task.remaining_submissions === 0) task.status = 'sold_out';
+          emitRealtime(st, { type: 'slots_changed', scope: 'all', payload: { task_id: task.id, remaining_submissions: task.remaining_submissions, status: task.status } });
         }
+        emitRealtime(st, { type: 'submission_updated', scope: `user:${user.id}`, payload: { submission: item } });
+        emitRealtime(st, { type: 'admin_refresh', scope: 'admin', payload: { entity: 'submissions', id: item.id } });
         tgState = st;
         tgPayload = {
-          submission_id: item.id,
-          username: user.username,
-          task_title: task.title,
-          order_code: orderCode,
-          purchase_price: purchasePrice,
-          target_price: targetPrice,
-          estimated_earning: est,
+          submission_id: item.id, username: user.username, task_title: task.title,
+          order_code: orderCode, purchase_price: purchasePrice, target_price: targetPrice, estimated_earning: est,
         };
         return item;
       });
 
-      // Notify Admin PRIVATELY via Bot DM with 1-tap approval buttons
       if (tgState && tgPayload) {
         await dispatchTelegramEvent(tgState, 'new_submission', tgPayload, req, false).catch(() => {});
       }
-      return json(res, 201, { message: 'Nộp bằng chứng thành công! Đơn hàng của bạn đang được hệ thống kiểm duyệt.', submission: sub });
+      return json(res, 201, { message: 'Đã nộp bằng chứng đơn hàng', submission: sub });
     }
 
     if (routePath === '/submissions/my-history' && method === 'GET') {
@@ -580,9 +662,10 @@ export default async function handler(req, res) {
         if (!s) throw new Error('Không tìm thấy bài nộp');
         if (s.status === 'completed' || s.status === 'rejected') throw new Error('Không thể sửa mã vận đơn lúc này');
         s.tracking_code = String(d.tracking_code || '').trim();
+        emitRealtime(st, { type: 'admin_refresh', scope: 'admin', payload: { entity: 'submissions', id: s.id } });
         return s;
       });
-      return json(res, 200, { message: 'Đã cập nhật mã vận đơn', submission: sub });
+      return json(res, 200, { message: 'Đã lưu mã vận đơn', submission: sub });
     }
 
     const mDlv = routePath.match(/^\/submissions\/(\d+)\/confirm-delivery$/);
@@ -606,19 +689,19 @@ export default async function handler(req, res) {
         s.delivery_date = deliveryDate;
         s.shipper_name = shipperName;
         s.status = 'exported_for_review';
+        emitRealtime(st, { type: 'submission_updated', scope: `user:${user.id}`, payload: { submission: s } });
+        emitRealtime(st, { type: 'admin_refresh', scope: 'admin', payload: { entity: 'submissions', id: s.id } });
         tgState = st;
         return s;
       });
       if (tgState) {
         await dispatchTelegramEvent(
-          tgState,
-          'delivery_confirmed',
+          tgState, 'delivery_confirmed',
           { username: user.username, submission_id: id, order_code: sub.order_code, delivery_date: deliveryDate, shipper_name: shipperName, estimated_earning: sub.estimated_earning },
-          req,
-          false
+          req, false
         ).catch(() => {});
       }
-      return json(res, 200, { message: 'Đã báo giao thành công! Hệ thống đang tiến hành đối soát.', submission: sub });
+      return json(res, 200, { message: 'Đã gửi xác nhận giao hàng', submission: sub });
     }
 
     const mResub = routePath.match(/^\/submissions\/(\d+)\/resubmit$/);
@@ -650,9 +733,10 @@ export default async function handler(req, res) {
         old.resubmitted_submission_id = newSub.id;
         old.can_resubmit = false;
         st.submissions.push(newSub);
+        emitRealtime(st, { type: 'admin_refresh', scope: 'admin', payload: { entity: 'submissions', id: newSub.id } });
         return newSub;
       });
-      return json(res, 201, { message: 'Đã nộp lại đơn hàng thành công!', submission: created });
+      return json(res, 201, { message: 'Đã nộp lại đơn hàng', submission: created });
     }
 
     const mDel = routePath.match(/^\/submissions\/(\d+)\/delete$/);
@@ -667,8 +751,9 @@ export default async function handler(req, res) {
       return json(res, 200, { message: 'Đã xóa bài nộp' });
     }
 
-    // ==================== FINANCES & REFERRALS ====================
+    // ==================== FINANCES & REFERRALS (DYNAMIC ADMIN RULES) ====================
     if (routePath === '/finances/overview' && method === 'GET') {
+      const sys = getSystemSettings(state);
       const incomes = (state.income_transactions || []).filter((t) => t.user_id === user.id).sort((a, b) => b.id - a.id);
       const wds = (state.withdrawal_requests || []).filter((w) => w.user_id === user.id).sort((a, b) => b.id - a.id);
       const pendingWithdraw = wds.filter((w) => w.status === 'pending').reduce((s, x) => s + Number(x.amount || 0), 0);
@@ -677,7 +762,8 @@ export default async function handler(req, res) {
         balance: Number(user.balance || 0),
         pending_withdraw: pendingWithdraw,
         total_withdrawn: totalWithdrawn,
-        min_withdrawal: BUSINESS.MIN_WITHDRAWAL,
+        settings: sys,
+        min_withdrawal: sys.min_withdrawal,
         bank_count: VN_BANKS.length,
         user: sanitizeUser(user),
         income_history: incomes,
@@ -688,9 +774,20 @@ export default async function handler(req, res) {
     if (routePath === '/finances/withdrawals' && method === 'POST') {
       const d = await readJson(req);
       const amount = Number(d.amount || 0);
-      if (amount < BUSINESS.MIN_WITHDRAWAL) return json(res, 422, { error: 'Số tiền rút tối thiểu là 20.001 VNĐ' });
+      const sys = getSystemSettings(state);
+      if (!sys.withdrawals_enabled) return json(res, 422, { error: 'Cổng rút tiền đang tạm bảo trì. Vui lòng thử lại sau.' });
+      if (amount < sys.min_withdrawal) {
+        return json(res, 422, { error: `Số tiền rút tối thiểu là ${sys.min_withdrawal.toLocaleString('vi-VN')} ₫` });
+      }
+      if (amount > sys.max_withdrawal) {
+        return json(res, 422, { error: `Số tiền rút tối đa mỗi lệnh là ${sys.max_withdrawal.toLocaleString('vi-VN')} ₫` });
+      }
       const uSafe = sanitizeUser(user);
-      if (!uSafe.has_bank_info) return json(res, 422, { error: 'Bạn cần cập nhật và được duyệt thông tin ngân hàng trước khi rút tiền' });
+      if (!uSafe.has_bank_info) return json(res, 422, { error: 'Vui lòng cập nhật và xác minh ngân hàng trước khi rút tiền' });
+
+      const fee = Math.round((amount * sys.withdrawal_fee_percent) / 100) + sys.withdrawal_fee_fixed;
+      const netAmount = Math.max(0, amount - fee);
+      if (netAmount <= 0) return json(res, 422, { error: 'Số tiền thực nhận sau phí phải lớn hơn 0 ₫' });
 
       let tgState = null;
       const created = await mutateState((st) => {
@@ -698,37 +795,35 @@ export default async function handler(req, res) {
         if (Number(u.balance) < amount) throw new Error('Số dư khả dụng không đủ');
         u.balance = Number(u.balance) - amount;
         const item = {
-          id: nextId(st, 'withdrawals'), user_id: u.id, amount,
+          id: nextId(st, 'withdrawals'), user_id: u.id, amount, fee, net_amount: netAmount,
           bank_name: u.bank_name, bank_account_number: u.bank_account_number,
           bank_account_holder_name: u.bank_account_holder_name, bank_branch: u.bank_branch || 'Mặc định',
-          status: 'pending', admin_notes: 'Hệ thống sẽ xử lý chuyển khoản vào cuối ngày', processed_at: null, created_at: nowIso(),
+          status: 'pending', admin_notes: sys.withdrawal_schedule_note, processed_at: null, created_at: nowIso(),
         };
         st.withdrawal_requests.push(item);
+        emitRealtime(st, { type: 'balance_updated', scope: `user:${u.id}`, payload: { balance: u.balance, delta: -amount, reason: `Tạo lệnh rút #${item.id}` } });
+        emitRealtime(st, { type: 'withdrawal_updated', scope: `user:${u.id}`, payload: { withdrawal: item } });
+        emitRealtime(st, { type: 'admin_refresh', scope: 'admin', payload: { entity: 'withdrawals', id: item.id } });
         tgState = st;
         return item;
       });
-      // Send full transfer info PRIVATELY to Admin DM (NEVER to Group!)
       if (tgState) {
         await dispatchTelegramEvent(
-          tgState,
-          'new_withdrawal',
+          tgState, 'new_withdrawal',
           {
-            request_id: created.id,
-            username: user.username,
-            amount,
-            bank_name: created.bank_name,
-            bank_account_number: created.bank_account_number,
-            bank_account_holder_name: created.bank_account_holder_name,
-            bank_branch: created.bank_branch,
+            request_id: created.id, username: user.username, amount: created.net_amount,
+            gross_amount: created.amount, fee: created.fee,
+            bank_name: created.bank_name, bank_account_number: created.bank_account_number,
+            bank_account_holder_name: created.bank_account_holder_name, bank_branch: created.bank_branch,
           },
-          req,
-          false
+          req, false
         ).catch(() => {});
       }
-      return json(res, 201, { message: 'Tạo yêu cầu rút tiền thành công!', request: created });
+      return json(res, 201, { message: 'Đã tạo lệnh rút tiền', request: created });
     }
 
     if (routePath === '/finances/referrals' && method === 'GET') {
+      const sys = getSystemSettings(state);
       const completed = (state.income_transactions || [])
         .filter((t) => t.user_id === user.id && (t.type === 'REFERRAL_COMMISSION' || t.type === 'REFERRAL_ACTIVATION_BONUS'))
         .sort((a, b) => b.id - a.id)
@@ -743,16 +838,16 @@ export default async function handler(req, res) {
       let pendingTotal = 0;
       for (const m of members) {
         const subs = (state.submissions || []).filter((s) => s.user_id === m.id && !s.is_deleted && (s.status === 'pending' || s.status === 'exported_for_review'));
-        if (!m.referral_activated) {
+        if (!m.referral_activated && sys.referral_activation_bonus > 0) {
           pending.push({
-            type: 'REFERRAL_ACTIVATION_BONUS', expected_amount: BUSINESS.REFERRAL_ACTIVATION_BONUS,
+            type: 'REFERRAL_ACTIVATION_BONUS', expected_amount: sys.referral_activation_bonus,
             from_username: m.username, task_title: subs[0]?.task_title_snapshot || 'Chưa đặt đơn đầu tiên',
             stage: subs.length > 0 ? 'first_order_in_progress' : 'waiting_first_order', created_at: m.created_at,
           });
-          pendingTotal += BUSINESS.REFERRAL_ACTIVATION_BONUS;
+          pendingTotal += sys.referral_activation_bonus;
         }
         for (const s of subs) {
-          const comm = Math.round(Math.max(0, Number(s.estimated_earning || 0)) * BUSINESS.REFERRAL_COMMISSION_RATE);
+          const comm = Math.round(Math.max(0, Number(s.estimated_earning || 0)) * (sys.referral_commission_percent / 100));
           if (comm > 0) {
             pending.push({
               type: 'REFERRAL_COMMISSION', expected_amount: comm, from_username: m.username,
@@ -769,12 +864,13 @@ export default async function handler(req, res) {
       return json(res, 200, {
         referral_code: user.referral_code,
         referral_link: `${origin}/register?ref=${user.referral_code}`,
+        settings: sys,
         summary: { total_received: receivedTotal, total_pending: pendingTotal, transaction_count: completed.length, members_count: members.length },
         members, pending, completed,
       });
     }
 
-    // ==================== SUPPORT CHAT & NOTIFICATIONS ====================
+    // ==================== SUPPORT CHAT (TRUE REALTIME PUSH BOTH WAYS!) ====================
     if (routePath === '/support/chat' && method === 'GET') {
       const afterId = Number(parsedUrl.searchParams.get('after_id') || 0);
       const result = await mutateState((st) => {
@@ -814,8 +910,10 @@ export default async function handler(req, res) {
           message: msgText, attachment_url: attUrl, is_read_by_user: true, is_read_by_admin: false, created_at: nowIso(),
         };
         st.support_messages.push(item);
+        const enriched = { ...item, sender_username: user.username };
+        emitRealtime(st, { type: 'chat_message', scope: 'admin', payload: { room_id: room.id, message_item: enriched } });
         tgState = st;
-        return { ...item, sender_username: user.username };
+        return enriched;
       });
       if (tgState) await dispatchTelegramEvent(tgState, 'support_message', { username: user.username, message: msgText }, req, false).catch(() => {});
       return json(res, 201, { message_item: saved });
@@ -857,14 +955,59 @@ export default async function handler(req, res) {
           pending_withdrawals_amount: (state.withdrawal_requests || []).filter((w) => w.status === 'pending').reduce((a, x) => a + Number(x.amount || 0), 0),
           pending_bank_requests: (state.payment_info_requests || []).filter((r) => r.status === 'pending').length,
           total_paid_rewards: (state.income_transactions || []).filter((t) => Number(t.amount) > 0).reduce((a, x) => a + Number(x.amount || 0), 0),
+          total_withdrawn_amount: (state.withdrawal_requests || []).filter((w) => w.status === 'approved').reduce((a, x) => a + Number(x.amount || 0), 0),
           unread_support_messages: (state.support_messages || []).filter((m) => m.sender_role === 'user' && !m.is_read_by_admin).length,
         };
+        const recentSubs = (state.submissions || []).filter((s) => !s.is_deleted).sort((a, b) => b.id - a.id).slice(0, 5)
+          .map((s) => ({ ...s, username: (state.users.find((u) => u.id === s.user_id) || {}).username || 'user' }));
+        const recentWds = [...(state.withdrawal_requests || [])].sort((a, b) => b.id - a.id).slice(0, 5)
+          .map((w) => ({ ...w, username: (state.users.find((u) => u.id === w.user_id) || {}).username || 'user' }));
+
         return json(res, 200, {
           kpis,
+          recent_submissions: recentSubs,
+          recent_withdrawals: recentWds,
           storage_mode: getStorageMode(),
           public_origin: getPublicOrigin(req),
           sync: sanitizeSyncSettings(state.sync_settings),
+          settings: getSystemSettings(state),
         });
+      }
+
+      // Dynamic Business Settings (/admin/settings)
+      if (routePath === '/admin/settings' && method === 'GET') {
+        return json(res, 200, { settings: getSystemSettings(state) });
+      }
+
+      if (routePath === '/admin/settings' && method === 'POST') {
+        const d = await readJson(req);
+        const saved = await mutateState((st) => {
+          if (!st.system_settings) st.system_settings = {};
+          const s = st.system_settings;
+          if ('site_name' in d) s.site_name = String(d.site_name || 'OrderX').trim().slice(0, 40);
+          if ('site_tagline' in d) s.site_tagline = String(d.site_tagline || '').trim().slice(0, 140);
+          if ('min_withdrawal' in d) s.min_withdrawal = Math.max(1000, Number(d.min_withdrawal || 20001));
+          if ('max_withdrawal' in d) s.max_withdrawal = Math.max(100000, Number(d.max_withdrawal || 50000000));
+          if ('withdrawal_fee_percent' in d) s.withdrawal_fee_percent = Math.max(0, Math.min(20, Number(d.withdrawal_fee_percent || 0)));
+          if ('withdrawal_fee_fixed' in d) s.withdrawal_fee_fixed = Math.max(0, Number(d.withdrawal_fee_fixed || 0));
+          if ('withdrawals_enabled' in d) s.withdrawals_enabled = Boolean(d.withdrawals_enabled);
+          if ('withdrawal_schedule_note' in d) s.withdrawal_schedule_note = String(d.withdrawal_schedule_note || '').trim().slice(0, 200);
+          if ('referral_activation_bonus' in d) s.referral_activation_bonus = Math.max(0, Number(d.referral_activation_bonus || 0));
+          if ('referral_commission_percent' in d) s.referral_commission_percent = Math.max(0, Math.min(50, Number(d.referral_commission_percent || 0)));
+          if ('registration_enabled' in d) s.registration_enabled = Boolean(d.registration_enabled);
+          if ('announcement_enabled' in d) s.announcement_enabled = Boolean(d.announcement_enabled);
+          if ('announcement_text' in d) s.announcement_text = String(d.announcement_text || '').trim().slice(0, 260);
+          if ('rank_silver_orders' in d) s.rank_silver_orders = Math.max(1, Number(d.rank_silver_orders || 5));
+          if ('rank_silver_days' in d) s.rank_silver_days = Math.max(1, Number(d.rank_silver_days || 5));
+          if ('rank_gold_orders' in d) s.rank_gold_orders = Math.max(2, Number(d.rank_gold_orders || 15));
+          if ('rank_gold_days' in d) s.rank_gold_days = Math.max(2, Number(d.rank_gold_days || 15));
+          if ('rank_diamond_orders' in d) s.rank_diamond_orders = Math.max(3, Number(d.rank_diamond_orders || 30));
+          if ('rank_diamond_days' in d) s.rank_diamond_days = Math.max(3, Number(d.rank_diamond_days || 30));
+          const normalized = getSystemSettings(st);
+          emitRealtime(st, { type: 'settings_updated', scope: 'all', payload: { settings: normalized } });
+          return normalized;
+        });
+        return json(res, 200, { message: 'Đã lưu cài đặt hệ thống và đồng bộ tức thì tới người dùng', settings: saved });
       }
 
       if (routePath === '/admin/sync' && method === 'GET') {
@@ -908,14 +1051,13 @@ export default async function handler(req, res) {
           if ('tg_notify_banks' in d) s.tg_notify_banks = Boolean(d.tg_notify_banks);
           if ('tg_notify_support' in d) s.tg_notify_support = Boolean(d.tg_notify_support);
 
-          // Reset backoff whenever Admin saves new credentials/settings
           s.consecutive_failures = 0;
           s.next_retry_at = 0;
 
           recalculateAllSyncedTaskPrices(st);
           return sanitizeSyncSettings(s);
         });
-        return json(res, 200, { message: 'Đã lưu toàn bộ cấu hình & áp dụng giá chốt mới!', settings: updated });
+        return json(res, 200, { message: 'Đã lưu cấu hình thành công', settings: updated });
       }
 
       if (routePath === '/admin/sync/test' && method === 'POST') {
@@ -942,7 +1084,7 @@ export default async function handler(req, res) {
           }
         });
         await registerBotCommands(token, state.sync_settings?.telegram_admin_chat_id || '').catch(() => {});
-        return json(res, 200, { ok: true, bot: info, message: `Bot hợp lệ: @${info.username} (${info.first_name}) • Đã đồng bộ Menu lệnh /` });
+        return json(res, 200, { ok: true, bot: info, message: `Xác thực thành công @${info.username} và đã cập nhật menu lệnh /` });
       }
 
       if (routePath === '/admin/telegram/setup-webhook' && method === 'POST') {
@@ -954,7 +1096,7 @@ export default async function handler(req, res) {
           st.sync_settings.telegram_webhook_active = true;
           st.sync_settings.telegram_webhook_url = webhookUrl;
         });
-        return json(res, 200, { ok: true, webhook_url: webhookUrl, message: `Đã kích hoạt Webhook & Menu lệnh Bot (${webhookUrl})!`, telegram: tgRes });
+        return json(res, 200, { ok: true, webhook_url: webhookUrl, message: `Đã kích hoạt Webhook và Menu lệnh (${webhookUrl})`, telegram: tgRes });
       }
 
       if (routePath === '/admin/telegram/test' && method === 'POST') {
@@ -964,11 +1106,11 @@ export default async function handler(req, res) {
           await dispatchTelegramEvent(state, 'new_tasks', {
             _is_test: true,
             tasks: [{
-              id: 1, title: 'X5 Ensure Gold 850g (Kèo Test Realtime)', platform: 'tiktok',
+              id: 1, title: 'X5 Ensure Gold 850g (Bản kiểm thử)', platform: 'tiktok',
               effective_target_price: 3850000, earning_min: 95000, earning_max: 165000, remaining_submissions: 12,
             }],
           }, req, true);
-          return json(res, 200, { message: 'Đã bắn thử KÈO MỚI lên Group Telegram thành công!' });
+          return json(res, 200, { message: 'Đã gửi mẫu kèo mới lên Group Telegram' });
         }
         if (kind === 'group_payout') {
           await dispatchTelegramEvent(state, 'withdrawal_approved_group', {
@@ -977,20 +1119,20 @@ export default async function handler(req, res) {
             bank_name: 'Vietcombank (VCB)', bank_account_number: '012345678999',
             bank_account_holder_name: 'NGUYEN VAN TEST',
           }, req, true);
-          return json(res, 200, { message: 'Đã bắn thử THÔNG BÁO RÚT TIỀN (ẨN STK) lên Group thành công!' });
+          return json(res, 200, { message: 'Đã gửi mẫu thông báo giải ngân (ẩn STK) lên Group Telegram' });
         }
         if (kind === 'admin_review') {
           await dispatchTelegramEvent(state, 'new_submission', {
             _is_test: true,
             submission_id: 0, username: 'hunter1',
-            task_title: 'X5 Lactor Hồng (Đơn Test Admin DM)',
+            task_title: 'X5 Lactor Hồng (Kiểm thử Admin DM)',
             order_code: 'OX' + Date.now().toString().slice(-8),
             purchase_price: 3690000, target_price: 3850000, estimated_earning: 160000,
           }, req, true);
-          return json(res, 200, { message: 'Đã gửi thử ĐƠN CHỜ DUYỆT riêng tới Admin Chat ID thành công!' });
+          return json(res, 200, { message: 'Đã gửi mẫu phiếu duyệt đơn riêng tới Admin Chat ID' });
         }
-        await dispatchTelegramEvent(state, 'test', { target: 'group', message: 'Bot OrderX Node.js kết nối thành công!' }, req, true);
-        return json(res, 200, { message: 'Đã gửi tin nhắn test thành công!' });
+        await dispatchTelegramEvent(state, 'test', { target: 'group', message: 'Bot OrderX đã kết nối ổn định.' }, req, true);
+        return json(res, 200, { message: 'Đã gửi tin nhắn kiểm tra thành công' });
       }
 
       if (routePath === '/admin/tasks' && method === 'GET') {
@@ -1025,13 +1167,14 @@ export default async function handler(req, res) {
             order_items: items, template_images: [], instruction_video: null, raw_payload: null, created_at: nowIso(), last_synced_at: nowIso(),
           };
           st.tasks.push(createdTask);
+          emitRealtime(st, { type: 'task_added', scope: 'all', payload: { task_id: nid, title } });
           tgState = st;
         });
 
         if (d.notify_group !== false && tgState && createdTask) {
           await dispatchTelegramEvent(tgState, 'new_tasks', { tasks: [createdTask] }, req, false).catch(() => {});
         }
-        return json(res, 201, { message: 'Đã tạo nhiệm vụ mới & gửi thông báo lên Group!', task_id: createdTask.id });
+        return json(res, 201, { message: 'Đã tạo nhiệm vụ mới', task_id: createdTask.id });
       }
 
       const mAdmTask = routePath.match(/^\/admin\/tasks\/(\d+)$/);
@@ -1043,6 +1186,7 @@ export default async function handler(req, res) {
           if (!t) throw new Error('Không tìm thấy nhiệm vụ');
           if (['active', 'inactive', 'sold_out', 'hidden'].includes(d.status)) t.status = d.status;
           if ('local_price_override' in d) t.local_price_override = d.local_price_override === null || d.local_price_override === '' ? null : Number(d.local_price_override);
+          emitRealtime(st, { type: 'task_updated', scope: 'all', payload: { task_id: id } });
         });
         return json(res, 200, { message: `Đã cập nhật nhiệm vụ #${id}` });
       }
@@ -1088,8 +1232,8 @@ export default async function handler(req, res) {
         await processWithdrawalAction(id, d, req);
         return json(res, 200, {
           message: d.decision === 'approved'
-            ? `Đã duyệt rút tiền #${id} & gửi thông báo ẩn STK lên Group Telegram!`
-            : `Đã từ chối rút tiền #${id} & hoàn số dư về ví thành viên`,
+            ? `Đã xác nhận chuyển khoản #${id} và gửi thông báo ẩn STK lên Group`
+            : `Đã từ chối lệnh rút #${id} và hoàn số dư về ví`,
         });
       }
 
@@ -1128,10 +1272,12 @@ export default async function handler(req, res) {
               type: delta > 0 ? 'ADMIN_ADJUSTMENT_ADD' : 'ADMIN_ADJUSTMENT_SUBTRACT',
               amount: delta, description: reason, related_submission_id: null, from_user_id: null, status: 'completed', created_at: nowIso(),
             });
-            addNotification(st, u.id, delta > 0 ? 'Nhận thưởng từ OrderX' : 'Điều chỉnh số dư', `${delta > 0 ? '+' : ''}${delta.toLocaleString('vi-VN')} ₫ — ${reason}`, delta > 0 ? 'success' : 'warning', '/withdrawals');
+            addNotification(st, u.id, delta > 0 ? 'Cộng thưởng ví OrderX' : 'Điều chỉnh số dư ví', `${delta > 0 ? '+' : ''}${delta.toLocaleString('vi-VN')} ₫ — ${reason}`, delta > 0 ? 'success' : 'warning', '/withdrawals');
+            emitRealtime(st, { type: 'balance_updated', scope: `user:${u.id}`, payload: { balance: u.balance, delta, reason } });
+            emitRealtime(st, { type: 'admin_refresh', scope: 'admin', payload: { entity: 'users', id: u.id } });
           }
         });
-        return json(res, 200, { message: `Đã cập nhật thành viên #${id}` });
+        return json(res, 200, { message: `Đã cập nhật số dư thành viên #${id}` });
       }
 
       if (routePath === '/admin/support/rooms' && method === 'GET') {
@@ -1166,7 +1312,7 @@ export default async function handler(req, res) {
         const rid = Number(mAdmReply[1]);
         const d = await readJson(req);
         const text = String(d.message || '').trim();
-        if (!text) return json(res, 422, { error: 'Nhập nội dung tin nhắn' });
+        if (!text) return json(res, 422, { error: 'Nhập nội dung phản hồi' });
         const saved = await mutateState((st) => {
           const room = st.support_rooms.find((r) => r.id === rid);
           if (!room) throw new Error('Phòng chat không tồn tại');
@@ -1176,7 +1322,9 @@ export default async function handler(req, res) {
             message: text, attachment_url: null, is_read_by_user: false, is_read_by_admin: true, created_at: nowIso(),
           };
           st.support_messages.push(item);
-          return item;
+          const enriched = { ...item, sender_username: user.username };
+          emitRealtime(st, { type: 'chat_message', scope: `user:${room.user_id}`, payload: { room_id: rid, message_item: enriched } });
+          return enriched;
         });
         return json(res, 201, { message_item: saved });
       }
@@ -1196,7 +1344,7 @@ export default async function handler(req, res) {
         if (d.also_telegram_group && tgState) {
           await dispatchTelegramEvent(tgState, 'test', { target: 'group', message: `${title}\n\n${body}` }, req, false).catch(() => {});
         }
-        return json(res, 200, { message: 'Đã phát thông báo tới toàn bộ thành viên!' });
+        return json(res, 200, { message: 'Đã phát thông báo tới toàn bộ thành viên' });
       }
     }
 

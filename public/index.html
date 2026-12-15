@@ -3,22 +3,26 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <title>OrderX — Nền tảng Săn Sale Thông Minh</title>
+  <meta name="description" content="OrderX — Hệ thống điều phối đơn săn sale về kho tổng trên Shopee, TikTok Shop, Lazada và Tiki, đối soát minh bạch và rút tiền nhanh.">
+  <title>OrderX — Điều phối đơn săn sale & đối soát kho</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/assets/css/orderx.css">
 </head>
 <body>
   <div id="app">
-    <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;color:#2563eb;font-weight:700">
-      Đang khởi động OrderX...
+    <div style="min-height:100dvh;display:flex;align-items:center;justify-content:center;color:#5d708a;font-size:.9375rem">
+      Đang khởi tạo OrderX...
     </div>
   </div>
 
   <div id="ox-modal-root"></div>
-  <div id="ox-lightbox" class="lightbox" onclick="this.classList.remove('open')">
-    <img id="ox-lightbox-img" src="" alt="Preview">
+  <div id="ox-lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Xem trước ảnh">
+    <button type="button" class="lightbox-close" id="ox-lightbox-close" aria-label="Đóng xem ảnh">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+    <img id="ox-lightbox-img" src="" alt="Xem trước ảnh">
   </div>
   <div id="ox-toast-stack" class="toast-stack"></div>
 
