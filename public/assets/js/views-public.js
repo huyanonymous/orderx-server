@@ -317,8 +317,8 @@ export function renderRegister(root) {
     <div class="auth-page">
       <div class="auth-aside">
         <div style="max-width:420px">
-          <h2 style="font-size:1.75rem;margin-bottom:12px">Tạo tài khoản thành viên OrderX</h2>
-          <p class="text-secondary" style="margin:0 0 20px">Chọn vai trò Thành viên để nhận đơn săn sale hoặc Trưởng nhóm để xây dựng đội ngũ nhận hoa hồng ${sys.referral_commission_percent}% trọn đời.</p>
+          <h2 style="font-size:1.75rem;margin-bottom:12px">Tạo tài khoản OrderX</h2>
+          <p class="text-secondary" style="margin:0 0 20px">Nhận đơn săn sale cập nhật theo thời gian thực, đối soát minh bạch và chia sẻ mã giới thiệu nhận hoa hồng ${sys.referral_commission_percent}% trọn đời.</p>
           <ul class="text-secondary" style="margin:0;padding-left:18px;font-size:.875rem;line-height:1.9">
             <li>Phí tham gia 0 ₫, kho nhận hàng tự thanh toán COD.</li>
             <li>Công cụ tạo địa chỉ kho và tính tiền công ngay khi nhập giá mua.</li>
@@ -344,10 +344,7 @@ export function renderRegister(root) {
               <div class="field"><label class="field-label" for="rg-p">Mật khẩu *</label><input id="rg-p" class="input" type="password" name="password" minlength="6" required placeholder="Tối thiểu 6 ký tự"></div>
               <div class="field"><label class="field-label" for="rg-cp">Xác nhận mật khẩu *</label><input id="rg-cp" class="input" type="password" name="confirm_password" minlength="6" required placeholder="Nhập lại mật khẩu"></div>
             </div>
-            <div class="grid-2">
-              <div class="field"><label class="field-label" for="rg-r">Vai trò</label><select id="rg-r" class="select" name="role"><option value="user">Thành viên săn sale</option><option value="team_leader">Trưởng nhóm</option></select></div>
-              <div class="field"><label class="field-label" for="rg-ref">Mã giới thiệu (nếu có)</label><input id="rg-ref" class="input mono" name="referrer_code" value="${OX.esc(ref)}" placeholder="Không bắt buộc"></div>
-            </div>
+            <div class="field"><label class="field-label" for="rg-ref">Mã giới thiệu (nếu có)</label><input id="rg-ref" class="input mono" name="referrer_code" value="${OX.esc(ref)}" placeholder="Không bắt buộc"></div>
             <button type="submit" id="rg-btn" class="btn btn-primary btn-lg" style="width:100%">Tạo tài khoản</button>
           </form>
         </div>
@@ -363,6 +360,15 @@ export function renderRegister(root) {
     try {
       const res = await OX.api('/api/auth/register', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) });
       OX.user = res.user;
+      const me = await OX.api('/api/auth/me').catch(() => null);
+      if (me) {
+        OX.user = me.user || OX.user;
+        OX.community = me.community || {};
+        OX.settings = { ...OX.settings, ...(me.settings || {}) };
+        OX.banks = me.banks || [];
+        OX.ranks = me.ranks || {};
+        OX.latestEventId = Number(me.latest_event_id || 0);
+      }
       OX.toast('Tạo tài khoản thành công', 'success');
       OX.startRealtime();
       OX.go('/tasks');

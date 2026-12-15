@@ -269,7 +269,7 @@ export default async function handler(req, res) {
       const password = String(d.password || '');
       const confirm = String(d.confirm_password || '');
       const zaloPhone = String(d.zalo_phone || '').trim();
-      const role = d.role === 'team_leader' ? 'team_leader' : 'user';
+      const role = 'user';
       const refCode = String(d.referrer_code || '').trim().toUpperCase();
 
       if (!/^[a-zA-Z0-9_]{3,32}$/.test(username)) return json(res, 422, { error: 'Tên đăng nhập gồm 3–32 ký tự viết liền, không dấu' });
