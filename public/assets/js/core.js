@@ -2,7 +2,7 @@
 import { RealtimeClient } from './realtime.js';
 
 export const ICONS = {
-  orderx: (s = 32) => `<svg width="${s}" height="${s}" viewBox="0 0 40 40" fill="none" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#1D63DC"/><path d="M13 13L27 27M27 13L13 27" stroke="#FFF" stroke-width="3.4" stroke-linecap="round"/><circle cx="20" cy="20" r="3" fill="#FFF"/></svg>`,
+  orderx: (h = 38) => `<img src="/assets/img/logo-orderx.png" alt="OrderX" class="brand-logo" style="height:${h}px;width:auto">`,
   shopee: (s = 16) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect width="24" height="24" rx="5" fill="#EE4D2D"/><path d="M8.5 8.5V7.5C8.5 5.57 10.07 4 12 4C13.93 4 15.5 5.57 15.5 7.5V8.5" stroke="#FFF" stroke-width="1.8" stroke-linecap="round"/><rect x="5.5" y="8" width="13" height="11.5" rx="2" fill="#FFF" fill-opacity="0.16" stroke="#FFF" stroke-width="1.6"/><path d="M14.2 11.4C13.6 10.9 12.8 10.7 12 10.8C10.9 10.9 10.2 11.5 10.2 12.3C10.2 13.1 10.9 13.4 12.1 13.7C13.3 14 14.3 14.5 14.3 15.6C14.3 16.7 13.2 17.4 11.8 17.4C10.8 17.4 10 17 9.5 16.4" stroke="#FFF" stroke-width="1.6" stroke-linecap="round"/></svg>`,
   tiktok: (s = 16) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect width="24" height="24" rx="5" fill="#0F1C2E"/><path d="M14.8 6.45C15.5 7.55 16.6 8.35 17.85 8.55V10.85C16.65 10.75 15.55 10.35 14.8 9.65V14.55C14.8 17.1 12.7 19 10.1 18.8C7.9 18.6 6.3 16.75 6.5 14.45C6.7 12.25 8.5 10.65 10.8 10.75V13.05C9.8 12.95 8.9 13.65 8.8 14.65C8.7 15.65 9.5 16.55 10.5 16.55C11.6 16.55 12.4 15.75 12.4 14.55V5.75H14.8V6.45Z" fill="#FFF"/></svg>`,
   lazada: (s = 16) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect width="24" height="24" rx="5" fill="#1D63DC"/><path d="M12 18.2L6.4 13.3C5.3 12.3 5.2 10.6 6.2 9.4C7.2 8.2 9 8.1 10.2 9.1L12 10.6L13.8 9.1C15 8.1 16.8 8.2 17.8 9.4C18.8 10.6 18.7 12.3 17.6 13.3L12 18.2Z" fill="#FFF"/></svg>`,
@@ -196,7 +196,7 @@ export const OX = {
       ${ann}
       <header class="guest-header">
         <div class="guest-header-inner">
-          <a href="/" data-link class="brand">${ICONS.orderx(30)}<span>${this.esc(this.settings?.site_name || 'OrderX')}</span></a>
+          <a href="/" data-link class="brand" aria-label="OrderX">${ICONS.orderx(38)}</a>
           <nav class="guest-nav" aria-label="Điều hướng chính">
             <a href="/#nen-tang">Sàn hỗ trợ</a>
             <a href="/#quy-trinh">Quy trình đặt đơn</a>
@@ -234,7 +234,7 @@ export const OX = {
         <div class="app-shell">
           <aside id="app-sidebar" class="app-sidebar" aria-label="Menu điều hướng">
             <div class="sidebar-top">
-              <a href="/tasks" data-link class="brand">${ICONS.orderx(30)}<span id="ox-site-name">${this.esc(this.settings?.site_name || 'OrderX')}</span></a>
+              <a href="/tasks" data-link class="brand" aria-label="OrderX">${ICONS.orderx(38)}</a>
             </div>
             <nav class="sidebar-nav">
               <div class="nav-group-label">Công việc</div>
@@ -307,7 +307,7 @@ export const OX = {
                 <button type="button" id="mobile-menu-btn" class="btn btn-secondary btn-icon mobile-menu-btn" aria-label="Mở menu">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
                 </button>
-                <a href="/tasks" data-link class="topbar-mobile-brand">${ICONS.orderx(24)}<span>${this.esc(this.settings?.site_name || 'OrderX')}</span></a>
+                <a href="/tasks" data-link class="topbar-mobile-brand" aria-label="OrderX"><img src="/assets/img/logo-orderx.png" alt="OrderX" class="brand-logo-sm"></a>
                 <span class="live-pill" title="Kết nối cập nhật trực tiếp"><span id="ox-live-dot" class="live-dot"></span><span id="ox-live-txt" class="live-text">Trực tuyến</span></span>
                 ${hasZalo ? `<a href="${this.esc(zaloUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm hide-mobile">${ICONS.zalo(15)}<span>Zalo</span></a>` : ''}
               </div>

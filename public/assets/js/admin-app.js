@@ -3,7 +3,9 @@
 import { RealtimeClient } from './realtime.js';
 
 const SVG = {
-  logo: `<svg width="30" height="30" viewBox="0 0 40 40" fill="none"><rect width="40" height="40" rx="10" fill="#1D63DC"/><path d="M13 13L27 27M27 13L13 27" stroke="#FFF" stroke-width="3.4" stroke-linecap="round"/><circle cx="20" cy="20" r="3" fill="#FFF"/></svg>`,
+  logo: `<img src="/assets/img/logo-orderx.png" alt="OrderX" class="brand-logo">`,
+  logoSm: `<img src="/assets/img/logo-orderx.png" alt="OrderX" class="brand-logo-sm">`,
+  logoLg: `<img src="/assets/img/logo-orderx.png" alt="OrderX" class="brand-logo-lg">`,
   home: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>`,
   subs: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>`,
   wd: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>`,
@@ -134,12 +136,13 @@ function renderAdminLogin() {
   appRoot.innerHTML = `
     <div style="min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg)">
       <div class="auth-card">
-        <div style="display:flex;align-items:center;gap:10px;margin-bottom:20px">
-          ${SVG.logo}
-          <div>
-            <h1 style="font-size:1.25rem;margin-bottom:2px">OrderX Admin</h1>
-            <p class="text-secondary" style="margin:0;font-size:.875rem">Đăng nhập khu vực quản trị hệ thống</p>
+        <div style="margin-bottom:20px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px">
+            ${SVG.logoLg}
+            <span class="badge badge-accent">Admin</span>
           </div>
+          <h1 style="font-size:1.25rem;margin-bottom:2px">Quản trị hệ thống</h1>
+          <p class="text-secondary" style="margin:0;font-size:.875rem">Đăng nhập tài khoản quản trị viên OrderX</p>
         </div>
         <form id="f-adm-login">
           <div class="field"><label class="field-label" for="al-u">Tài khoản quản trị</label><input id="al-u" class="input" name="username" required autocomplete="username"></div>
@@ -180,8 +183,8 @@ function renderShell() {
     <div class="admin-shell">
       <aside id="admin-sidebar" class="admin-sidebar" aria-label="Điều hướng quản trị">
         <div class="admin-sidebar-top">
-          <a href="/admin" data-sec="overview" class="brand">${SVG.logo}<span>OrderX Admin</span></a>
-          <span class="badge" style="background:#182942;color:#93c5fd;border-color:#243957">v4</span>
+          <a href="/admin" data-sec="overview" class="brand" aria-label="OrderX Admin"><span class="brand-logo-darkwrap"><img src="/assets/img/logo-orderx.png" alt="OrderX" style="height:28px;width:auto;display:block"></span></a>
+          <span class="badge" style="background:#182942;color:#93c5fd;border-color:#243957">Admin</span>
         </div>
 
         <nav class="admin-nav">
@@ -212,7 +215,7 @@ function renderShell() {
         <header class="app-topbar">
           <div class="topbar-left">
             <button type="button" id="adm-menu-btn" class="btn btn-secondary btn-icon mobile-menu-btn" aria-label="Mở menu">${SVG.menu}</button>
-            <span class="topbar-mobile-brand">${SVG.logo}<span>Admin</span></span>
+            <span class="topbar-mobile-brand">${SVG.logoSm}<span class="badge badge-accent" style="font-size:.68rem;padding:2px 6px">Admin</span></span>
             <span id="adm-rt-pill" class="live-pill"><span id="adm-rt-dot" class="live-dot warn"></span><span id="adm-rt-txt" class="live-text">Đang nối realtime...</span></span>
             <span id="adm-db-pill" class="badge badge-neutral hide-mobile">DB</span>
           </div>

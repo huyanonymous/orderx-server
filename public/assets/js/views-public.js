@@ -140,7 +140,7 @@ export async function renderLanding(root) {
 
     <footer style="background:var(--surface);border-top:1px solid var(--line);padding:28px 0;font-size:.875rem;color:var(--muted)">
       <div class="container" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:16px">
-        <div style="display:flex;align-items:center;gap:10px">${ICONS.orderx(26)}<div><strong style="color:var(--text)">${OX.esc(sys.site_name || 'OrderX')}</strong><div style="font-size:.8125rem">${OX.esc(sys.site_tagline || 'Hệ thống điều phối đơn săn sale & đối soát kho')}</div></div></div>
+        <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">${ICONS.orderx(34)}<div style="font-size:.8125rem">${OX.esc(sys.site_tagline || 'Hệ thống điều phối đơn săn sale & đối soát kho')}</div></div>
         <div style="display:flex;gap:20px;font-weight:500">
           <a href="/guide" data-link>Hướng dẫn</a>
           <a href="/login" data-link>Đăng nhập</a>
@@ -242,12 +242,10 @@ export function renderLogin(root) {
 
       <div class="auth-main">
         <div class="auth-card">
-          <div style="display:flex;align-items:center;gap:10px;margin-bottom:20px">
-            ${ICONS.orderx(34)}
-            <div>
-              <h1 style="font-size:1.375rem;margin-bottom:2px">Đăng nhập ${OX.esc(sys.site_name || 'OrderX')}</h1>
-              <p class="text-secondary" style="margin:0;font-size:.875rem">Nhập tài khoản và mật khẩu của bạn để tiếp tục</p>
-            </div>
+          <div style="margin-bottom:20px">
+            <img src="/assets/img/logo-orderx.png" alt="OrderX" class="brand-logo-lg" style="margin-bottom:14px">
+            <h1 style="font-size:1.375rem;margin-bottom:4px">Đăng nhập tài khoản</h1>
+            <p class="text-secondary" style="margin:0;font-size:.875rem">Nhập tài khoản và mật khẩu của bạn để tiếp tục</p>
           </div>
 
           <form id="f-login" autocomplete="on">
@@ -332,6 +330,7 @@ export function renderRegister(root) {
       <div class="auth-main">
         <div class="auth-card" style="max-width:500px">
           <div style="margin-bottom:18px">
+            <img src="/assets/img/logo-orderx.png" alt="OrderX" class="brand-logo" style="margin-bottom:12px">
             <h1 style="font-size:1.375rem;margin-bottom:4px">Tạo tài khoản mới</h1>
             <p class="text-secondary" style="margin:0;font-size:.875rem">Đã có tài khoản? <a href="/login" data-link style="color:var(--accent);font-weight:700">Đăng nhập</a></p>
           </div>

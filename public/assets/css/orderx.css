@@ -435,6 +435,37 @@ button, input, select, textarea { font: inherit; color: inherit; }
   font-size: 1.125rem;
   color: var(--text);
 }
+.brand-logo {
+  display: block;
+  height: 38px;
+  width: auto;
+  max-width: 168px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.brand-logo-sm {
+  display: block;
+  height: 28px;
+  width: auto;
+  max-width: 118px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.brand-logo-lg {
+  display: block;
+  height: 46px;
+  width: auto;
+  max-width: 210px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.brand-logo-darkwrap {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border-radius: var(--radius-control);
+  background: #ffffff;
+}
 .guest-nav {
   display: flex;
   align-items: center;
