@@ -19,12 +19,114 @@ const STAGE_MAP = {
   completed: ['Hoàn thành', 'badge-ok'],
 };
 
-function getCleanAddress(task) {
-  const raw = String(task?.address_detail || task?.address_name || '').trim();
-  if (!raw) return 'Liên hệ hỗ trợ để nhận địa chỉ kho';
-  return raw
-    .replace(/^(?:k[íýi]\s*hi[ệe]u|m[ãa]\s*kho|kh)\s*[^,\-–:\n]{0,40}\s*[-–:,]\s*/i, '')
-    .trim() || raw;
+function extractWarehouseSymbol(addressName) {
+  const raw = String(addressName || '').trim();
+  if (!raw) return '';
+  return raw.replace(/^\s*(?:k[íýi]\s*hi[ệe]u|m[ãa]\s*nh[ậa]n\s*di[ệe]n)\s*[:\-–]?\s*/i, '').trim() || raw;
+}
+
+function capitalizeStreetPrefix(str) {
+  const s = String(str || '').trim();
+  if (!s) return '';
+  const titled = s.replace(/^(đường|phố|thôn|ngõ|ấp|khu\s+phố|tổ)\s+/i, (m) => m[0].toUpperCase() + m.slice(1).toLowerCase());
+  // If user/upstream wrote all-lowercase street name (e.g. "đường khuyến lương"), title-case words cleanly
+  if (titled === titled.toLowerCase() || /^[Đđ]ường\s+[a-zà-ỹ\s]+$/.test(titled)) {
+    return titled.replace(/(^|\s)([a-zà-ỹ])/g, (_, sp, ch) => sp + ch.toUpperCase());
+  }
+  return titled[0].toUpperCase() + titled.slice(1);
+}
+
+function parseWarehouseAddress(task) {
+  const rawDetail = String(task?.address_detail || '').trim();
+  const symbol = extractWarehouseSymbol(task?.address_name);
+  if (!rawDetail) {
+    return { symbol, rawDetail: 'Liên hệ hỗ trợ để lấy địa chỉ kho', streets: [], tail: '' };
+  }
+
+  let body = rawDetail.replace(/\.+$/, '').trim();
+  body = body.replace(/^(?:full|xx|x{2,}|s[ốo]\s*xx)\s+/i, '').trim();
+
+  let streetPart = body;
+  let tail = '';
+  const firstComma = body.indexOf(',');
+  if (firstComma !== -1) {
+    streetPart = body.slice(0, firstComma).trim();
+    tail = body.slice(firstComma + 1).trim();
+  }
+
+  // Handle uncomma'd ward/district inside streetPart (e.g. "... / Cổ Nhuế Phường Đông Ngạc, Hà Nội")
+  const adminMatch = streetPart.match(/\s+((?:Phường|Xã|Thị\s+trấn|Quận|Huyện)\b.*)$/i);
+  if (adminMatch && adminMatch.index > 0) {
+    const extractedWard = adminMatch[1].trim();
+    streetPart = streetPart.slice(0, adminMatch.index).trim();
+    tail = tail ? `${extractedWard}, ${tail}` : extractedWard;
+  }
+
+  const leadTypeMatch = streetPart.match(/^(đường|phố|thôn|ngõ|ấp|khu\s+phố|tổ)\s+/i);
+  const leadType = leadTypeMatch ? (leadTypeMatch[1][0].toUpperCase() + leadTypeMatch[1].slice(1).toLowerCase()) : '';
+
+  const rawOptions = streetPart.split('/').map((x) => x.trim()).filter(Boolean);
+  const streets = [];
+  for (let opt of rawOptions) {
+    // Check large numeric house range like "Đường Quốc lộ 700-800"
+    let range = null;
+    const rangeM = opt.match(/\s+(\d{2,4})\s*[-–]\s*(\d{2,4})$/);
+    if (rangeM) {
+      const a = Number(rangeM[1]);
+      const b = Number(rangeM[2]);
+      if (b > a && a >= 50) {
+        range = [a, b];
+        opt = opt.slice(0, rangeM.index).trim();
+      }
+    }
+
+    // Expand small dual street suffix like "Việt Hà 1–2" (keep "Liên Khu 5-6" intact)
+    const dualM = !/liên\s*khu/i.test(opt) ? opt.match(/^(.*\S)\s+(\d)\s*[–-]\s*(\d)$/) : null;
+    const expanded = dualM
+      ? [`${dualM[1]} ${dualM[2]}`, `${dualM[1]} ${dualM[3]}`]
+      : [opt];
+
+    for (const item of expanded) {
+      let clean = item.trim();
+      if (leadType && !/^(đường|phố|thôn|ngõ|ấp|khu\s+phố|tổ)\b/i.test(clean)) {
+        clean = `${leadType} ${clean}`;
+      }
+      streets.push({ name: capitalizeStreetPrefix(clean), range });
+    }
+  }
+
+  return {
+    symbol,
+    rawDetail,
+    streets: streets.length ? streets : [{ name: capitalizeStreetPrefix(streetPart), range: null }],
+    tail,
+  };
+}
+
+function generateSuggestedAddress(parsed, prevAddr = '') {
+  if (!parsed || !parsed.streets || !parsed.streets.length) return parsed?.rawDetail || '';
+  let attempt = 0;
+  let result = '';
+  while (attempt < 6) {
+    attempt++;
+    const pick = parsed.streets[Math.floor(Math.random() * parsed.streets.length)];
+    let house;
+    if (pick.range) {
+      house = Math.floor(Math.random() * (pick.range[1] - pick.range[0] + 1)) + pick.range[0];
+    } else {
+      house = Math.floor(Math.random() * 260) + 15;
+      if (house === 123) house = 138;
+    }
+    let alley = Math.floor(Math.random() * 45) + 4;
+    if (alley === 12) alley = 16;
+    let sub = Math.floor(Math.random() * 24) + 2;
+    if (sub === 19) sub = 11;
+
+    const fullStreet = parsed.tail ? `${pick.name}, ${parsed.tail}` : pick.name;
+    result = `Số ${house}, ngõ ${alley}/${sub} ${fullStreet}`;
+    if (result !== prevAddr) break;
+  }
+  return result;
 }
 
 function getTaskQuantity(task) {
@@ -55,7 +157,7 @@ export async function renderTasks(root) {
     </div>
 
     <div class="toolbar">
-      <div style="flex:1;min-width:210px"><input id="t-search" class="input" placeholder="Tìm sản phẩm, địa chỉ kho..." style="min-height:38px"></div>
+      <div style="flex:1;min-width:210px"><input id="t-search" class="input" placeholder="Tìm sản phẩm, địa chỉ kho, kí hiệu..." style="min-height:38px"></div>
       <div class="pill-group" id="t-plat-pills">
         <button type="button" class="pill-btn active" data-p="all">Tất cả sàn</button>
         <button type="button" class="pill-btn" data-p="tiktok">${ICONS.tiktok(14)}<span>TikTok</span></button>
@@ -122,7 +224,8 @@ export async function renderTasks(root) {
       const pct = max && rem != null ? Math.min(100, Math.max(4, Math.round((rem / max) * 100))) : 100;
       const isLow = rem != null && rem <= 5;
       const qty = getTaskQuantity(t);
-      const addr = getCleanAddress(t);
+      const sym = extractWarehouseSymbol(t.address_name);
+      const addr = String(t.address_detail || t.address_name || 'Kho OrderX').trim();
       const cta = t.is_accepted
         ? `<div style="display:flex;gap:8px;align-items:center">${t.has_submission ? '<span class="badge badge-ok">Đã nộp đơn</span>' : '<span class="badge badge-warn">Chờ nộp bài</span>'}<a href="/tasks/${t.id}" data-link class="btn btn-ok" style="flex:1">Mở & Nộp bằng chứng</a></div>`
         : `<button type="button" class="btn btn-primary" style="width:100%" data-acc="${t.id}">Nhận nhiệm vụ</button>`;
@@ -133,6 +236,7 @@ export async function renderTasks(root) {
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
               ${OX.platformBadge(t.platform)}
               <span class="badge badge-accent mono">SL: x${qty}</span>
+              ${sym ? `<span class="badge badge-neutral">KH: ${OX.esc(sym)}</span>` : ''}
               ${t.is_priority ? '<span class="badge badge-warn">Ưu tiên</span>' : ''}
             </div>
             <span class="badge ${isLow ? 'badge-danger' : 'badge-ok'} mono">${rem == null ? 'Mở tự do' : `Còn ${rem}${max ? '/' + max : ''}`}</span>
@@ -222,7 +326,15 @@ export async function renderTaskDetail(root, taskId) {
   const bonus = Number(task.bonus || 0);
   const rem = task.remaining_submissions;
   const totalQty = getTaskQuantity(task);
-  const cleanAddr = getCleanAddress(task);
+  const parsedAddr = parseWarehouseAddress(task);
+  const symbol = parsedAddr.symbol;
+  const exampleStreet = parsedAddr.streets[0]
+    ? (parsedAddr.tail ? `${parsedAddr.streets[0].name}, ${parsedAddr.tail}` : parsedAddr.streets[0].name)
+    : parsedAddr.rawDetail;
+  const hasMultipleStreets = parsedAddr.streets.length > 1;
+  const sampleReceiverName = `Nguyễn Văn Đoàn${symbol ? ' ' + symbol : ''}`;
+  const myZaloName = String(OX.user?.zalo_name || '').trim();
+  const myReceiverName = myZaloName && symbol ? `${myZaloName} ${symbol}` : '';
 
   const itemsHtml = (task.order_items || []).map((it) => {
     const qty = Math.max(1, Number(it.quantity || 1));
@@ -294,11 +406,49 @@ export async function renderTaskDetail(root, taskId) {
 
         <div class="panel">
           <div class="panel-head">
-            <div><h2 class="panel-title">Địa chỉ nhận hàng</h2><div class="text-muted" style="font-size:.8125rem">Sao chép trực tiếp địa chỉ bên dưới để điền khi đặt đơn</div></div>
+            <div>
+              <h2 class="panel-title">Thông tin nhận hàng & Kí hiệu kho</h2>
+              ${task.group_name ? `<div class="text-muted" style="font-size:.8125rem">Nhóm kho: ${OX.esc(task.group_name)}</div>` : ''}
+            </div>
+            ${symbol ? `<span class="item-qty-badge">Kí hiệu: ${OX.esc(symbol)}</span>` : ''}
           </div>
-          <div class="addr-copy-box">
-            <div id="copy-addr-txt" class="addr-copy-text">${OX.esc(cleanAddr)}</div>
-            <button type="button" class="btn btn-primary" id="btn-copy-addr">Sao chép địa chỉ</button>
+
+          ${symbol ? `
+            <div class="symbol-box">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+                <span style="font-weight:700;font-size:.875rem;color:var(--accent)">Kí hiệu bắt buộc ghi sau Tên người nhận: <strong style="font-size:1rem">${OX.esc(symbol)}</strong></span>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-sym">Sao chép kí hiệu</button>
+                  ${myReceiverName ? `<button type="button" class="btn btn-primary btn-sm" id="btn-copy-myname">Sao chép: ${OX.esc(myReceiverName)}</button>` : ''}
+                </div>
+              </div>
+              <div style="font-size:.8125rem;color:var(--text-secondary);line-height:1.55">
+                • Cách ghi tên khi đặt hàng: <strong>[Tên người đặt] + ${OX.esc(symbol)}</strong><br>
+                • Ví dụ: Tên bạn là <strong>Nguyễn Văn Đoàn</strong>, kí hiệu <strong>${OX.esc(symbol)}</strong> → tên khi đặt sẽ là: <strong style="color:var(--text)">${OX.esc(sampleReceiverName)}</strong>
+              </div>
+            </div>
+          ` : ''}
+
+          <div class="addr-guide-box">
+            <div style="font-size:.75rem;color:var(--muted);margin-bottom:4px">Địa chỉ yêu cầu của kho</div>
+            <div style="font-weight:700;color:var(--text);margin-bottom:8px">${OX.esc(parsedAddr.rawDetail)}</div>
+            <div style="line-height:1.55">
+              • <strong>Địa chỉ:</strong> xx bạn tự ghi số nhà/ngõ bất kỳ cho dài là được${hasMultipleStreets ? ', tên đường chọn bất kỳ trong danh sách' : ''} (Ví dụ: <span style="color:var(--text)">Số 123, ngõ 12/19 ${OX.esc(exampleStreet)}</span>)
+            </div>
+            <div class="addr-guide-note">* Không chép y nguyên ví dụ trên — hãy bấm "Tạo địa chỉ khác" hoặc tự đổi sang số nhà/ngõ khác của riêng bạn.</div>
+          </div>
+
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+              <span style="font-size:.8125rem;font-weight:700;color:var(--ok)">Địa chỉ gợi ý tránh trùng đơn (sẵn sàng sao chép đặt hàng)</span>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-rand-addr">Tạo địa chỉ khác</button>
+                <button type="button" class="btn btn-ok btn-sm" id="btn-copy-addr">Sao chép địa chỉ</button>
+              </div>
+            </div>
+            <div class="addr-copy-box">
+              <div id="gen-addr-txt" class="addr-copy-text"></div>
+            </div>
           </div>
         </div>
 
@@ -353,7 +503,17 @@ export async function renderTaskDetail(root, taskId) {
 
   OX.mountAppShell(root, 'tasks', html);
 
-  document.getElementById('btn-copy-addr').addEventListener('click', () => OX.copy(document.getElementById('copy-addr-txt').textContent.trim(), 'Đã sao chép địa chỉ'));
+  let lastSuggestedAddr = '';
+  const refreshSuggestedAddr = () => {
+    lastSuggestedAddr = generateSuggestedAddress(parsedAddr, lastSuggestedAddr);
+    const el = document.getElementById('gen-addr-txt');
+    if (el) el.textContent = lastSuggestedAddr;
+  };
+  refreshSuggestedAddr();
+  document.getElementById('btn-rand-addr')?.addEventListener('click', refreshSuggestedAddr);
+  document.getElementById('btn-copy-addr')?.addEventListener('click', () => OX.copy(document.getElementById('gen-addr-txt')?.textContent?.trim() || '', 'Đã sao chép địa chỉ gợi ý'));
+  document.getElementById('btn-copy-sym')?.addEventListener('click', () => OX.copy(symbol, `Đã sao chép kí hiệu ${symbol}`));
+  document.getElementById('btn-copy-myname')?.addEventListener('click', () => OX.copy(myReceiverName, `Đã sao chép tên nhận hàng: ${myReceiverName}`));
   document.querySelectorAll('[data-copy-link]').forEach((b) => b.addEventListener('click', () => OX.copy(b.dataset.copyLink, 'Đã sao chép đường dẫn sản phẩm')));
   document.querySelectorAll('[data-lb]').forEach((el) => el.addEventListener('click', () => OX.openLightbox(el.dataset.lb)));
 
