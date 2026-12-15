@@ -13,14 +13,17 @@ async function bootstrapSession() {
       const data = await res.json();
       OX.user = data.user || null;
       OX.sync = data.sync || null;
+      OX.community = data.community || {};
       OX.banks = data.banks || [];
       OX.ranks = data.ranks || {};
       if (OX.user) OX.startPoller();
     } else {
       OX.user = null;
+      OX.sync = null;
     }
   } catch {
     OX.user = null;
+    OX.sync = null;
   }
 }
 
@@ -42,8 +45,8 @@ async function renderRoute(pathname, push = false) {
 
   if (cleanPath === '/' || cleanPath === '/home') return renderLanding(root);
   if (cleanPath === '/guide' || cleanPath === '/huong-dan') return renderGuide(root);
-  if (cleanPath === '/login' || cleanPath === '/login-otp' || cleanPath === '/forgot-password') {
-    if (OX.user) return renderRoute('/tasks', true);
+  if (cleanPath === '/login') {
+    if (OX.user) return renderRoute(OX.user.role === 'admin' ? '/admin' : '/tasks', true);
     return renderLogin(root);
   }
   if (cleanPath === '/register') {
@@ -63,7 +66,10 @@ async function renderRoute(pathname, push = false) {
   if (cleanPath === '/support') return renderSupport(root);
   if (cleanPath === '/profile') return renderProfile(root);
   if (cleanPath === '/profile/bank-info') return renderBankInfo(root);
-  if (cleanPath === '/admin' || cleanPath.startsWith('/admin/')) return renderAdmin(root);
+  if (cleanPath === '/admin' || cleanPath.startsWith('/admin/')) {
+    if (OX.user.role !== 'admin') return renderRoute('/tasks', true);
+    return renderAdmin(root);
+  }
 
   return renderLanding(root);
 }

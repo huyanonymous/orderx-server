@@ -1,42 +1,41 @@
-// Authenticated User Views: Tasks, Task Detail, History, Withdrawals, Referrals, Support, Profile, Bank Info
+// Authenticated User Views — 100% Isolated from Upstream API & Admin Internals + Smart Searchable 68+ Bank Picker
 import { ICONS, OX } from './core.js';
 
 const TYPE_MAP = {
   TASK_COMPLETION_REWARD: ['Cộng tiền nhiệm vụ', 'badge-emerald'],
   REFERRAL_COMMISSION: ['Hoa hồng 5%', 'badge-primary'],
   REFERRAL_ACTIVATION_BONUS: ['Thưởng kích hoạt', 'badge-amber'],
-  ADMIN_ADJUSTMENT_ADD: ['Thưởng từ Admin', 'badge-emerald'],
-  ADMIN_ADJUSTMENT_SUBTRACT: ['Điều chỉnh trừ', 'badge-rose'],
+  ADMIN_ADJUSTMENT_ADD: ['Thưởng hệ thống', 'badge-emerald'],
+  ADMIN_ADJUSTMENT_SUBTRACT: ['Điều chỉnh số dư', 'badge-rose'],
 };
 
 const STAGE_MAP = {
   waiting_first_order: ['Chờ đơn đầu', 'badge-slate'],
   first_order_in_progress: ['Đơn đầu đang chạy', 'badge-amber'],
-  pending_approval: ['Chờ duyệt', 'badge-amber'],
-  admin_approved: ['Admin đã duyệt', 'badge-primary'],
+  pending_approval: ['Đang kiểm duyệt', 'badge-amber'],
+  admin_approved: ['Đã duyệt đơn', 'badge-primary'],
   waiting_reconcile: ['Chờ đối soát kho', 'badge-primary'],
   completed: ['Hoàn thành', 'badge-emerald'],
 };
 
-// ==================== 1. TASKS MARKETPLACE ====================
+// ==================== 1. TASKS MARKETPLACE (ZERO UPSTREAM/ADMIN LEAKS) ====================
 export async function renderTasks(root) {
-  const isAdmin = OX.user?.role === 'admin';
+  const u = OX.user || {};
   const html = `
     <div class="promo-banner">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap">
         <div style="max-width:650px">
           <div style="display:flex;align-items:center;gap:7px;margin-bottom:7px;flex-wrap:wrap">
-            <span class="badge badge-primary"><span id="sb-dot" class="pulse-dot warn" style="width:6px;height:6px"></span> <span id="sb-title">Đang đồng bộ...</span></span>
+            <span class="badge badge-emerald"><span class="pulse-dot" style="width:6px;height:6px"></span> Kèo đang mở trực tuyến</span>
             <span class="badge badge-sky mono" id="t-cnt">0 nhiệm vụ</span>
-            <span class="badge badge-emerald mono" id="t-acc">0 đã nhận</span>
+            <span class="badge badge-primary mono" id="t-acc">0 đã nhận</span>
           </div>
           <h1 class="page-title" style="font-size:1.5rem;margin-bottom:4px">Trung Tâm Nhiệm Vụ Săn Sale</h1>
-          <p id="sb-sub" class="page-subtitle" style="margin:0">Đồng bộ realtime từ ThoSanSale. Nộp đơn & đối soát 100% trên máy chủ OrderX.</p>
+          <p class="page-subtitle" style="margin:0">Xin chào <strong>${OX.esc(u.username || 'bạn')}</strong> — chọn kèo công cao phù hợp, đặt COD về kho và nhận thưởng tự động về ví OrderX.</p>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <a href="/guide" data-link class="btn btn-secondary btn-sm">Hướng dẫn săn sale</a>
-          <button id="btn-ref-tasks" class="btn btn-soft btn-sm">Làm mới</button>
-          ${isAdmin ? `<a href="/admin" data-link class="btn btn-primary btn-sm">Cấu hình Sync & Bot</a>` : ''}
+          <button id="btn-ref-tasks" class="btn btn-soft btn-sm">Làm mới kèo</button>
         </div>
       </div>
     </div>
@@ -66,9 +65,7 @@ export async function renderTasks(root) {
       </div>
     </div>
 
-    <div id="tasks-grid" class="tasks-grid">
-      <div class="card" style="grid-column:1/-1;text-align:center;padding:42px;color:#64748b">Đang tải danh sách nhiệm vụ...</div>
-    </div>
+    <div id="tasks-grid" class="tasks-grid">${OX.skeletonCards(3)}</div>
   `;
 
   root.innerHTML = OX.renderAppShell('tasks', html);
@@ -76,29 +73,6 @@ export async function renderTasks(root) {
 
   let allTasks = [];
   let activePlat = 'all';
-
-  function updateBanner(sync) {
-    if (!sync) return;
-    const dot = document.getElementById('sb-dot');
-    const title = document.getElementById('sb-title');
-    const sub = document.getElementById('sb-sub');
-    dot?.classList.remove('warn', 'err');
-    if (!sync.connected) {
-      dot?.classList.add('warn');
-      title.textContent = 'Chế độ mẫu (Chưa nối ThoSanSale)';
-      sub.textContent = 'Admin vào trang Admin để nhập tài khoản ThoSanSale & cấu hình Bot Telegram.';
-    } else if (sync.status === 'ok') {
-      title.textContent = `Realtime Sync Live (${sync.live_synced_count} kèo)`;
-      sub.textContent = `${sync.message || ''} • Cập nhật: ${sync.last_sync_at || 'vừa xong'}`;
-    } else if (sync.status === 'error') {
-      dot?.classList.add('err');
-      title.textContent = 'Cảnh báo đồng bộ';
-      sub.textContent = sync.message || '';
-    } else {
-      dot?.classList.add('warn');
-      title.textContent = 'Đang đồng bộ...';
-    }
-  }
 
   function paint(changed = new Set()) {
     const q = (document.getElementById('t-search')?.value || '').trim().toLowerCase();
@@ -133,9 +107,8 @@ export async function renderTasks(root) {
       const max = t.max_submissions;
       const pct = max && rem != null ? Math.min(100, Math.max(4, Math.round((rem / max) * 100))) : 100;
       const isLow = rem != null && rem <= 5;
-      const srcBadge = t.external_source === 'thosansale' ? '<span class="badge badge-primary" style="font-size:.68rem">Live Sync</span>'
-        : (t.external_source === 'demo' ? '<span class="badge badge-slate" style="font-size:.68rem">Mẫu</span>' : '<span class="badge badge-emerald" style="font-size:.68rem">OrderX</span>');
       const tags = (t.tags || []).map((tg) => `<span class="badge badge-sky">${OX.esc(tg.name)}</span>`).join('');
+      const priorityBadge = t.is_priority ? '<span class="badge badge-amber" style="font-size:.69rem">★ Nổi bật</span>' : '';
       const addr = [t.group_name, t.address_name].filter(Boolean).join(' • ') || t.address_detail || 'Kho OrderX';
       const cta = t.is_accepted
         ? `<div style="display:flex;gap:8px;align-items:center">${t.has_submission ? '<span class="badge badge-emerald">Đã nộp đơn</span>' : '<span class="badge badge-amber">Chưa nộp bài</span>'}<a href="/tasks/${t.id}" data-link class="btn btn-emerald" style="flex:1">Xem & Nộp bài →</a></div>`
@@ -144,8 +117,8 @@ export async function renderTasks(root) {
       return `
         <article class="task-card ${t.is_priority ? 'priority' : ''} ${changed.has(t.id) ? 'flash-update' : ''}">
           <div class="task-card-top">
-            <div class="task-tags">${OX.platformBadge(t.platform)}${srcBadge}${tags}</div>
-            <span class="badge ${isLow ? 'badge-rose' : 'badge-emerald'} mono">${rem == null ? 'Vô hạn' : `Còn ${rem}${max ? '/' + max : ''}`}</span>
+            <div class="task-tags">${OX.platformBadge(t.platform)}${priorityBadge}${tags}</div>
+            <span class="badge ${isLow ? 'badge-rose' : 'badge-emerald'} mono">${rem == null ? 'Không giới hạn' : `Còn ${rem}${max ? '/' + max : ''}`}</span>
           </div>
           <h3 class="task-title">${OX.esc(t.title)}</h3>
           <div class="task-warehouse">
@@ -157,7 +130,7 @@ export async function renderTasks(root) {
             <div class="metric-box"><div class="metric-box-label">Giá chốt đơn</div><div class="metric-box-val mono">${OX.vnd(t.effective_target_price)}</div></div>
           </div>
           <div class="slot-bar-wrap">
-            <div style="display:flex;justify-content:space-between;font-size:.73rem;color:#64748b"><span>Slot realtime</span><span class="mono">${rem == null ? 'Không giới hạn' : `${rem} lượt`}</span></div>
+            <div style="display:flex;justify-content:space-between;font-size:.73rem;color:#64748b"><span>Tiến độ nhận kèo</span><span class="mono">${rem == null ? 'Mở tự do' : `Còn ${rem} lượt`}</span></div>
             <div class="slot-bar-track"><div class="slot-bar-fill ${isLow ? 'low' : ''}" style="width:${pct}%"></div></div>
           </div>
           <div style="margin-top:auto">${cta}</div>
@@ -171,7 +144,7 @@ export async function renderTasks(root) {
       b.textContent = 'Đang nhận...';
       try {
         await OX.api(`/api/tasks/${id}/accept`, { method: 'POST' });
-        OX.toast('Đã nhận nhiệm vụ! Chuyển sang trang hướng dẫn & nộp bài...', 'success');
+        OX.toast('Đã nhận nhiệm vụ! Chuyển sang trang chi tiết & nộp bài...', 'success');
         OX.go(`/tasks/${id}`);
       } catch (err) { OX.toast(err.message, 'error'); b.disabled = false; b.textContent = 'Nhận nhiệm vụ ngay'; }
     }));
@@ -182,14 +155,12 @@ export async function renderTasks(root) {
       const res = await OX.api('/api/tasks');
       allTasks = res.tasks || [];
       if (res.latest_event_id > OX.latestEventId) OX.latestEventId = res.latest_event_id;
-      updateBanner(res.sync);
       paint();
     } catch (err) { OX.toast(err.message, 'error'); }
   }
 
   const onRt = (e) => {
     const d = e.detail || {};
-    updateBanner(d.sync);
     if (Array.isArray(d.tasks)) {
       const ch = new Set((d.events || []).map((x) => Number(x.task_id)).filter(Boolean));
       allTasks = d.tasks;
@@ -213,7 +184,7 @@ export async function renderTasks(root) {
 
 // ==================== 2. TASK DETAIL & PROOF SUBMISSION ====================
 export async function renderTaskDetail(root, taskId) {
-  root.innerHTML = OX.renderAppShell('tasks', '<div class="card" style="text-align:center;padding:42px;color:#64748b">Đang tải chi tiết nhiệm vụ...</div>');
+  root.innerHTML = OX.renderAppShell('tasks', `<div class="tasks-grid">${OX.skeletonCards(2)}</div>`);
   OX.bindShellEvents();
 
   let task;
@@ -228,14 +199,14 @@ export async function renderTaskDetail(root, taskId) {
   const target = Number(task.effective_target_price || 0);
   const bonus = Number(task.bonus || 0);
   const rem = task.remaining_submissions;
-  const addrRaw = [task.address_name, task.address_detail].filter(Boolean).join(' - ') || 'Liên hệ Admin lấy địa chỉ kho';
+  const addrRaw = [task.address_name, task.address_detail].filter(Boolean).join(' - ') || 'Liên hệ hỗ trợ lấy địa chỉ kho';
 
   const itemsHtml = (task.order_items || []).map((it) => `
     <div style="padding:13px;border-radius:13px;background:#f8fbff;border:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
       <div style="min-width:0;flex:1">
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
           <span class="badge badge-primary mono">SL: x${it.quantity || 1}</span>
-          <a href="${OX.esc(it.product_link)}" target="_blank" rel="noopener noreferrer" style="font-weight:700;color:#2563eb;text-decoration:underline">${OX.esc(it.link_text || 'Link sản phẩm')} ↗</a>
+          <a href="${OX.esc(it.product_link)}" target="_blank" rel="noopener noreferrer" style="font-weight:700;color:#2563eb;text-decoration:underline">${OX.esc(it.link_text || 'Link sản phẩm chính hãng')} ↗</a>
         </div>
         <div class="mono text-muted" style="font-size:.76rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${OX.esc(it.product_link)}</div>
       </div>
@@ -256,7 +227,7 @@ export async function renderTaskDetail(root, taskId) {
       <a href="/tasks" data-link class="btn btn-secondary btn-sm">← Quay lại</a>
       <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
         ${OX.platformBadge(task.platform)}
-        <span id="td-slot-badge" class="badge ${rem != null && rem <= 5 ? 'badge-rose' : 'badge-emerald'} mono">Còn ${rem == null ? 'Vô hạn' : rem} slot</span>
+        <span id="td-slot-badge" class="badge ${rem != null && rem <= 5 ? 'badge-rose' : 'badge-emerald'} mono">Còn ${rem == null ? 'Không giới hạn' : rem} slot</span>
       </div>
     </div>
 
@@ -306,8 +277,8 @@ export async function renderTaskDetail(root, taskId) {
 
       <div id="submit-proof-section" class="card sticky-submit-card" style="border-color:#bfdbfe">
         <div class="card-header" style="margin-bottom:12px">
-          <div><h2 class="card-title" style="font-size:1.1rem">Nộp bằng chứng đơn hàng</h2><div class="text-muted" style="font-size:.77rem">Lưu trên OrderX & báo Group Telegram realtime</div></div>
-          <span class="badge badge-sky">${ICONS.telegram(13)} Auto Alert</span>
+          <div><h2 class="card-title" style="font-size:1.1rem">Nộp bằng chứng đơn hàng</h2><div class="text-muted" style="font-size:.77rem">Lưu bảo mật & ưu tiên kiểm duyệt nhanh 24/7</div></div>
+          <span class="badge badge-emerald">Duyệt nhanh</span>
         </div>
 
         <div id="pc-box" class="profit-calc-box">
@@ -348,7 +319,6 @@ export async function renderTaskDetail(root, taskId) {
   root.innerHTML = OX.renderAppShell('tasks', html);
   OX.bindShellEvents();
 
-  // Address randomizer
   const genAddr = () => {
     const h = Math.floor(Math.random() * 240) + 12;
     const a = Math.floor(Math.random() * 48) + 2;
@@ -371,7 +341,6 @@ export async function renderTaskDetail(root, taskId) {
     OX.onCleanup(() => obs.disconnect());
   }
 
-  // Live profit calculator
   const priceEl = document.getElementById('sp-price');
   priceEl.addEventListener('input', () => {
     const buy = Number(priceEl.value || 0);
@@ -385,7 +354,6 @@ export async function renderTaskDetail(root, taskId) {
     hint.textContent = net < 0 ? 'Cảnh báo: Giá mua cao hơn giá chốt!' : `Lợi nhuận ~${target > 0 ? ((net / target) * 100).toFixed(1) : 0}%`;
   });
 
-  // Proof images upload & compress to DataURL
   let files = [];
   const paintThumbs = () => {
     document.getElementById('sp-cnt').textContent = `${files.length}/10 ảnh`;
@@ -443,7 +411,7 @@ export async function renderTaskDetail(root, taskId) {
 export async function renderHistory(root) {
   const html = `
     <div class="page-header">
-      <div><h1 class="page-title">Nhiệm vụ đã thực hiện</h1><p class="page-subtitle">Cập nhật mã vận đơn, báo đã giao & theo dõi đối soát trực tiếp trên OrderX.</p></div>
+      <div><h1 class="page-title">Nhiệm vụ đã thực hiện</h1><p class="page-subtitle">Cập nhật mã vận đơn, báo đã giao & theo dõi tiến độ đối soát đơn hàng.</p></div>
       <a href="/tasks" data-link class="btn btn-primary btn-sm">+ Nhận nhiệm vụ mới</a>
     </div>
     <div class="kpi-grid">
@@ -453,8 +421,8 @@ export async function renderHistory(root) {
     </div>
     <div class="card">
       <div class="tabs-bar" id="h-tabs">
-        <button class="tab-btn active" data-ht="pending">Chờ duyệt <span class="tab-count" id="hc-pending">0</span></button>
-        <button class="tab-btn" data-ht="approved">Admin đã duyệt <span class="tab-count" id="hc-approved">0</span></button>
+        <button class="tab-btn active" data-ht="pending">Đang kiểm duyệt <span class="tab-count" id="hc-pending">0</span></button>
+        <button class="tab-btn" data-ht="approved">Đã duyệt đơn <span class="tab-count" id="hc-approved">0</span></button>
         <button class="tab-btn" data-ht="completed">Đã hoàn thành <span class="tab-count" id="hc-completed">0</span></button>
         <button class="tab-btn" data-ht="rejected">Bị từ chối <span class="tab-count" id="hc-rejected">0</span></button>
       </div>
@@ -488,11 +456,11 @@ export async function renderHistory(root) {
 
     box.innerHTML = list.map((s) => {
       const earn = s.status === 'completed' ? s.final_earning : s.estimated_earning;
-      let stB = '<span class="badge badge-amber">Chờ duyệt</span>';
+      let stB = '<span class="badge badge-amber">Đang kiểm duyệt</span>';
       if (s.status === 'completed') stB = '<span class="badge badge-emerald">Hoàn thành</span>';
       else if (s.status === 'rejected') stB = '<span class="badge badge-rose">Từ chối</span>';
       else if (s.status === 'exported_for_review') stB = '<span class="badge badge-primary">Chờ đối soát kho</span>';
-      else if (s.is_admin_approved) stB = '<span class="badge badge-emerald">Admin đã duyệt</span>';
+      else if (s.is_admin_approved) stB = '<span class="badge badge-emerald">Đã duyệt đơn</span>';
 
       const imgs = (s.proof_images || []).concat(s.delivery_images || []).map((u) => `<img src="${OX.esc(u)}" class="h-thumb" data-src="${OX.esc(u)}" style="width:44px;height:44px;border-radius:8px;object-fit:cover;cursor:zoom-in;border:1px solid var(--border-strong)">`).join('');
       let acts = '';
@@ -514,7 +482,7 @@ export async function renderHistory(root) {
             <span>Vận đơn: <strong class="mono">${OX.esc(s.tracking_code || 'Chưa có')}</strong></span>
             <span>Mua: <strong class="mono">${OX.vnd(s.purchase_price)}</strong> / Chốt: <strong class="mono">${OX.vnd(s.target_price_snapshot)}</strong></span>
           </div>
-          ${s.admin_note ? `<div style="font-size:.81rem;padding:8px 11px;border-radius:10px;background:#eff6ff;border-left:3px solid #2563eb"><strong>Admin:</strong> ${OX.esc(s.admin_note)}</div>` : ''}
+          ${s.admin_note ? `<div style="font-size:.81rem;padding:8px 11px;border-radius:10px;background:#eff6ff;border-left:3px solid #2563eb"><strong>Phản hồi duyệt đơn:</strong> ${OX.esc(s.admin_note)}</div>` : ''}
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
             <div style="display:flex;gap:6px;flex-wrap:wrap">${imgs || '<span class="text-muted" style="font-size:.77rem">Chưa có ảnh</span>'}</div>
             <div style="display:flex;gap:6px;flex-wrap:wrap">${acts}</div>
@@ -621,9 +589,10 @@ export async function renderHistory(root) {
 
 // ==================== 4. WITHDRAWALS ====================
 export async function renderWithdrawals(root) {
+  const bankCnt = OX.banks?.length || 68;
   const html = `
     <div class="page-header">
-      <div><h1 class="page-title">Ví & Rút tiền</h1><p class="page-subtitle">Theo dõi dòng tiền thưởng & rút về 43 ngân hàng Việt Nam miễn phí.</p></div>
+      <div><h1 class="page-title">Ví & Rút tiền</h1><p class="page-subtitle">Theo dõi dòng tiền thưởng & rút miễn phí về ${bankCnt}+ ngân hàng và ví điện tử Việt Nam.</p></div>
       <a href="/profile/bank-info" data-link class="btn btn-secondary btn-sm">Cập nhật ngân hàng →</a>
     </div>
     <div class="grid-split" style="margin-bottom:20px">
@@ -632,7 +601,7 @@ export async function renderWithdrawals(root) {
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px"><span style="font-size:.8rem;font-weight:700;opacity:.88;text-transform:uppercase">Số dư khả dụng OrderX</span><span class="badge" style="background:rgba(255,255,255,.18);color:#fff">VND Wallet</span></div>
           <div id="w-bal" class="mono" style="font-size:2.2rem;font-weight:800;margin-bottom:18px">0 ₫</div>
           <div class="grid-2" style="padding-top:14px;border-top:1px solid rgba(255,255,255,.2)">
-            <div><div style="font-size:.74rem;opacity:.8">Đang chờ duyệt rút</div><div id="w-pend" class="mono" style="font-weight:700">0 ₫</div></div>
+            <div><div style="font-size:.74rem;opacity:.8">Đang chờ chuyển khoản</div><div id="w-pend" class="mono" style="font-weight:700">0 ₫</div></div>
             <div><div style="font-size:.74rem;opacity:.8">Tổng tiền đã rút</div><div id="w-done" class="mono" style="font-weight:700">0 ₫</div></div>
           </div>
           <div id="w-bank" style="margin-top:14px;font-size:.8rem;background:rgba(0,0,0,.2);padding:10px 12px;border-radius:11px">Đang tải...</div>
@@ -681,7 +650,7 @@ export async function renderWithdrawals(root) {
       return `<tr><td><span class="badge ${cls}">${lbl}</span></td><td class="mono ${a >= 0 ? 'text-emerald' : 'text-rose'}" style="font-weight:800">${a >= 0 ? '+' : ''}${OX.vnd(a)}</td><td>${OX.esc(tx.description)}</td><td class="mono text-muted">${OX.esc(tx.created_at)}</td></tr>`;
     }).join('') || '<tr><td colspan="4" style="text-align:center;padding:24px;color:#64748b">Chưa có giao dịch</td></tr>';
     document.getElementById('tb-wd').innerHTML = (res.withdrawal_history || []).map((w) => {
-      const st = w.status === 'approved' ? '<span class="badge badge-emerald">Đã CK</span>' : (w.status === 'rejected' ? '<span class="badge badge-rose">Từ chối</span>' : '<span class="badge badge-amber">Chờ xử lý</span>');
+      const st = w.status === 'approved' ? '<span class="badge badge-emerald">Đã chuyển khoản</span>' : (w.status === 'rejected' ? '<span class="badge badge-rose">Từ chối</span>' : '<span class="badge badge-amber">Đang xử lý</span>');
       return `<tr><td class="mono">#${w.id}</td><td class="mono" style="font-weight:800">${OX.vnd(w.amount)}</td><td>${OX.esc(w.bank_name)} • <span class="mono">${OX.esc(w.bank_account_number)}</span></td><td>${st}</td><td>${OX.esc(w.admin_notes)}</td><td class="mono text-muted">${OX.esc(w.created_at)}</td></tr>`;
     }).join('') || '<tr><td colspan="6" style="text-align:center;padding:24px;color:#64748b">Chưa có yêu cầu rút tiền</td></tr>';
   }
@@ -766,12 +735,12 @@ export async function renderReferrals(root) {
   }));
 }
 
-// ==================== 6. SUPPORT CHAT ====================
+// ==================== 6. SUPPORT CHAT (ZERO ADMIN/TELEGRAM LEAKS) ====================
 export async function renderSupport(root) {
   const html = `
-    <div class="page-header"><div><h1 class="page-title">Hỗ trợ trực tuyến 24/7</h1><p class="page-subtitle">Nhắn tin trực tiếp với Admin OrderX (tự động báo tin mới về Telegram Admin).</p></div><span class="badge badge-emerald"><span class="pulse-dot" style="width:6px;height:6px"></span> Đang trực tuyến</span></div>
+    <div class="page-header"><div><h1 class="page-title">Hỗ trợ trực tuyến 24/7</h1><p class="page-subtitle">Đội ngũ CSKH OrderX luôn sẵn sàng giải đáp đơn hàng, đối soát và rút tiền.</p></div><span class="badge badge-emerald"><span class="pulse-dot" style="width:6px;height:6px"></span> CSKH trực tuyến</span></div>
     <div class="chat-shell">
-      <div id="sc-msgs" class="chat-messages"><div style="text-align:center;color:#64748b;padding:28px">Đang kết nối phòng chat...</div></div>
+      <div id="sc-msgs" class="chat-messages"><div style="text-align:center;color:#64748b;padding:28px">Đang kết nối phòng chat hỗ trợ...</div></div>
       <form id="sc-form" class="chat-composer">
         <input type="file" id="sc-file" accept="image/*" style="display:none">
         <button type="button" id="sc-att" class="btn btn-secondary btn-icon" title="Gửi ảnh"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg></button>
@@ -794,7 +763,7 @@ export async function renderSupport(root) {
       const isMe = m.sender_role === 'user';
       const div = document.createElement('div');
       div.className = `chat-bubble ${isMe ? 'me' : 'other'}`;
-      div.innerHTML = `${m.message ? `<div>${OX.esc(m.message)}</div>` : ''}${m.attachment_url ? `<img src="${OX.esc(m.attachment_url)}" style="max-width:220px;border-radius:10px;margin-top:6px;cursor:zoom-in" onclick="OX.openLightbox('${OX.esc(m.attachment_url)}')">` : ''}<div class="chat-meta">${isMe ? 'Bạn' : 'Admin OrderX'} • ${OX.esc(m.created_at)}</div>`;
+      div.innerHTML = `${m.message ? `<div>${OX.esc(m.message)}</div>` : ''}${m.attachment_url ? `<img src="${OX.esc(m.attachment_url)}" style="max-width:220px;border-radius:10px;margin-top:6px;cursor:zoom-in" onclick="OX.openLightbox('${OX.esc(m.attachment_url)}')">` : ''}<div class="chat-meta">${isMe ? 'Bạn' : 'CSKH OrderX'} • ${OX.esc(m.created_at)}</div>`;
       box.appendChild(div);
     }
     box.scrollTop = box.scrollHeight;
@@ -802,12 +771,12 @@ export async function renderSupport(root) {
   const poll = async () => {
     try {
       const r = await OX.api(`/api/support/chat?after_id=${lastId}`);
-      if (lastId === 0 && !r.messages?.length) box.innerHTML = '<div style="text-align:center;color:#64748b;padding:30px">Nhắn tin ngay để được Admin OrderX hỗ trợ!</div>';
+      if (lastId === 0 && !r.messages?.length) box.innerHTML = '<div style="text-align:center;color:#64748b;padding:30px">Gửi tin nhắn ngay để được CSKH OrderX hỗ trợ nhanh nhất!</div>';
       else append(r.messages);
     } catch {}
   };
   poll();
-  const tm = setInterval(poll, 3500);
+  const tm = setInterval(poll, 4000);
   OX.onCleanup(() => clearInterval(tm));
 
   document.getElementById('sc-att').addEventListener('click', () => document.getElementById('sc-file').click());
@@ -832,11 +801,12 @@ export async function renderSupport(root) {
   });
 }
 
-// ==================== 7. PROFILE & BANK INFO ====================
+// ==================== 7. PROFILE & SMART 68+ BANK INFO ====================
 export async function renderProfile(root) {
   const meRes = await OX.api('/api/auth/me');
   OX.user = meRes.user;
   OX.ranks = meRes.ranks || {};
+  OX.banks = meRes.banks || [];
   const u = OX.user;
   const ri = OX.ranks[u.rank] || { label: u.rank, next: null };
   const oPct = ri.orders ? Math.min(100, Math.round((u.completed_tasks_count / ri.orders) * 100)) : 100;
@@ -848,7 +818,7 @@ export async function renderProfile(root) {
       <div style="display:flex;align-items:center;gap:14px">
         <div class="avatar-circle" style="width:56px;height:56px;font-size:1.35rem;border-radius:16px">${OX.esc(String(u.username || 'U').slice(0, 1).toUpperCase())}</div>
         <div>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0;font-size:1.3rem">${OX.esc(u.username)}</h2><button type="button" id="btn-rank-modal" class="badge badge-primary" style="cursor:pointer">★ ${OX.esc(ri.label)} Member</button></div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0;font-size:1.3rem">${OX.esc(u.username)}</h2><button type="button" id="btn-rank-modal" class="badge badge-primary" style="cursor:pointer">★ ${OX.esc(ri.label)}</button></div>
           <div class="text-secondary" style="font-size:.84rem;margin-top:3px">${OX.esc(u.email)} • ${u.days_active} ngày • ${u.completed_tasks_count} đơn</div>
         </div>
       </div>
@@ -880,7 +850,7 @@ export async function renderProfile(root) {
         <div style="margin-top:16px;padding:13px;border-radius:13px;background:#f8fbff;border:1px solid var(--border)">
           <div style="font-weight:700;font-size:.86rem;margin-bottom:4px">Ngân hàng đang liên kết</div>
           ${u.has_bank_info ? `<div class="mono text-emerald" style="font-weight:700;font-size:.86rem">${OX.esc(u.bank_name)} — ${OX.esc(u.bank_account_number)}</div><div class="text-secondary" style="font-size:.81rem">${OX.esc(u.bank_account_holder_name)}</div>` : '<div class="text-rose" style="font-size:.83rem">Chưa liên kết ngân hàng</div>'}
-          <a href="/profile/bank-info" data-link class="btn btn-secondary btn-sm" style="margin-top:9px">Xem / Cập nhật</a>
+          <a href="/profile/bank-info" data-link class="btn btn-secondary btn-sm" style="margin-top:9px">Xem / Cập nhật (${OX.banks.length}+ ngân hàng)</a>
         </div>
       </div>
     </div>
@@ -892,7 +862,7 @@ export async function renderProfile(root) {
     OX.showModal('Thông tin các Hạng (Rank) trên OrderX', `
       <div class="table-wrap"><table class="ox-table"><thead><tr><th>Hạng hiện tại</th><th>Hạng kế tiếp</th><th>Số đơn HT</th><th>Số ngày</th></tr></thead>
       <tbody>
-        <tr><td><span class="badge badge-slate">None</span></td><td><strong>Silver</strong></td><td class="mono">5</td><td class="mono">5</td></tr>
+        <tr><td><span class="badge badge-slate">Thành viên</span></td><td><strong>Silver</strong></td><td class="mono">5</td><td class="mono">5</td></tr>
         <tr><td><span class="badge badge-slate">Silver</span></td><td><strong>Gold</strong></td><td class="mono">15</td><td class="mono">15</td></tr>
         <tr><td><span class="badge badge-amber">Gold</span></td><td><strong>Diamond</strong></td><td class="mono">30</td><td class="mono">30</td></tr>
         <tr><td><span class="badge badge-primary">Diamond</span></td><td><strong>Cao nhất</strong></td><td class="mono">N/A</td><td class="mono">N/A</td></tr>
@@ -916,34 +886,72 @@ export async function renderBankInfo(root) {
   const u = res.current_bank || {};
   const banks = res.banks || [];
   const reqs = res.requests || [];
+  const quickBanks = [
+    'Vietcombank (VCB)', 'MBBank (MB)', 'Techcombank (TCB)', 'BIDV',
+    'ACB', 'VPBank', 'TPBank', 'VietinBank (CTG)', 'Agribank', 'Ví MoMo',
+  ].filter((b) => banks.includes(b));
 
   const html = `
-    <div class="page-header"><div><h1 class="page-title">Thông tin ngân hàng</h1><p class="page-subtitle">Hỗ trợ đầy đủ 43 ngân hàng Việt Nam.</p></div><a href="/profile" data-link class="btn btn-secondary btn-sm">← Quay lại Hồ sơ</a></div>
+    <div class="page-header"><div><h1 class="page-title">Thông tin ngân hàng</h1><p class="page-subtitle">Hỗ trợ đầy đủ <strong>${banks.length} ngân hàng, ngân hàng số & ví điện tử</strong> tại Việt Nam.</p></div><a href="/profile" data-link class="btn btn-secondary btn-sm">← Quay lại Hồ sơ</a></div>
     <div class="grid-2">
       <div class="card">
-        <div class="card-header"><h3 class="card-title">Gửi yêu cầu cập nhật ngân hàng</h3></div>
+        <div class="card-header"><h3 class="card-title">Cập nhật tài khoản nhận tiền</h3><span class="badge badge-sky">${banks.length} Ngân hàng</span></div>
         <form id="f-bank">
-          <div class="form-group"><label class="form-label">Chủ tài khoản * (IN HOA)</label><input class="form-input mono" name="requested_account_holder_name" value="${OX.esc(u.bank_account_holder_name || '')}" required style="text-transform:uppercase" placeholder="NGUYEN VAN A"></div>
-          <div class="form-group"><label class="form-label">Số tài khoản * (6–20 số)</label><input class="form-input mono" name="requested_account_number" value="${OX.esc(u.bank_account_number || '')}" required pattern="[0-9]{6,20}"></div>
-          <div class="form-group"><label class="form-label">Ngân hàng *</label><select class="form-select" name="requested_bank_name" required><option value="">— Chọn ngân hàng —</option>${banks.map((b) => `<option value="${OX.esc(b)}" ${u.bank_name === b ? 'selected' : ''}>${OX.esc(b)}</option>`).join('')}</select></div>
-          <div class="form-group"><label class="form-label">Chi nhánh *</label><input class="form-input" name="requested_bank_branch" value="${OX.esc(u.bank_branch || '')}" required placeholder="CN Hà Nội / TP.HCM"></div>
-          <button type="submit" class="btn btn-primary" style="width:100%">Gửi yêu cầu duyệt ngân hàng</button>
+          <div class="form-group">
+            <label class="form-label">Chọn nhanh ngân hàng phổ biến</label>
+            <div class="bank-chip-row">${quickBanks.map((b) => `<button type="button" class="bank-chip ${u.bank_name === b ? 'active' : ''}" data-qbank="${OX.esc(b)}">${OX.esc(b.replace(/\s*\([^)]*\)/, ''))}</button>`).join('')}</div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Tìm & Chọn Ngân hàng / Ví điện tử *</label>
+            <input type="text" id="bk-filter" class="form-input" placeholder="Gõ để lọc nhanh (VD: Cake, Timo, Shinhan, MoMo, VCB...)" style="margin-bottom:7px;padding:8px 12px;font-size:.84rem">
+            <select class="form-select" id="bk-select" name="requested_bank_name" required>
+              <option value="">— Chọn trong ${banks.length} ngân hàng & ví —</option>
+              ${banks.map((b) => `<option value="${OX.esc(b)}" ${u.bank_name === b ? 'selected' : ''}>${OX.esc(b)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-group"><label class="form-label">Chủ tài khoản * (IN HOA không dấu)</label><input class="form-input mono" name="requested_account_holder_name" value="${OX.esc(u.bank_account_holder_name || '')}" required style="text-transform:uppercase" placeholder="NGUYEN VAN A"></div>
+          <div class="form-group"><label class="form-label">Số tài khoản / SĐT Ví * (6–20 số)</label><input class="form-input mono" name="requested_account_number" value="${OX.esc(u.bank_account_number || '')}" required pattern="[0-9]{6,20}" placeholder="Nhập chính xác số tài khoản"></div>
+          <div class="form-group"><label class="form-label">Chi nhánh / Tỉnh thành *</label><input class="form-input" name="requested_bank_branch" value="${OX.esc(u.bank_branch || '')}" required placeholder="CN Hà Nội / TP.HCM / Online"></div>
+          <button type="submit" class="btn btn-primary btn-lg" style="width:100%">Gửi yêu cầu xác minh ngân hàng</button>
         </form>
       </div>
       <div class="card">
-        <div class="card-header"><h3 class="card-title">Tài khoản đang áp dụng</h3><span class="badge ${u.has_bank_info ? 'badge-emerald' : 'badge-rose'}">${u.has_bank_info ? 'Đã xác minh' : 'Chưa có'}</span></div>
+        <div class="card-header"><h3 class="card-title">Tài khoản đang áp dụng</h3><span class="badge ${u.has_bank_info ? 'badge-emerald' : 'badge-rose'}">${u.has_bank_info ? 'Đã xác minh' : 'Chưa liên kết'}</span></div>
         <div style="padding:16px;border-radius:14px;background:#f8fbff;border:1px solid var(--border);margin-bottom:16px">
-          ${u.has_bank_info ? `<div style="font-weight:800;font-size:1.05rem">${OX.esc(u.bank_name)}</div><div class="mono text-emerald" style="font-size:1.2rem;font-weight:800;margin:6px 0">${OX.esc(u.bank_account_number)}</div><div style="font-weight:600;font-size:.88rem">${OX.esc(u.bank_account_holder_name)} • ${OX.esc(u.bank_branch)}</div>` : '<div class="text-secondary">Chưa liên kết ngân hàng.</div>'}
+          ${u.has_bank_info ? `<div style="font-weight:800;font-size:1.05rem">${OX.esc(u.bank_name)}</div><div class="mono text-emerald" style="font-size:1.2rem;font-weight:800;margin:6px 0">${OX.esc(u.bank_account_number)}</div><div style="font-weight:600;font-size:.88rem">${OX.esc(u.bank_account_holder_name)} • ${OX.esc(u.bank_branch)}</div>` : '<div class="text-secondary">Chưa liên kết ngân hàng. Hãy điền thông tin bên cạnh để bắt đầu rút thưởng.</div>'}
+        </div>
+        <div style="padding:11px 13px;border-radius:12px;background:#ecfdf5;border:1px solid #a7f3d0;font-size:.8rem;color:#065f46;margin-bottom:16px">
+          🔒 <strong>Cam kết bảo mật:</strong> Thông tin số tài khoản & tên chủ thẻ của bạn được mã hóa bảo vệ, tuyệt đối không công khai trên nhóm cộng đồng khi rút tiền.
         </div>
         <div style="font-weight:700;font-size:.88rem;margin-bottom:8px">Lịch sử yêu cầu</div>
         <div style="display:flex;flex-direction:column;gap:8px">
-          ${reqs.map((r) => `<div style="padding:11px;border-radius:11px;background:#f8fbff;border:1px solid var(--border)"><div style="display:flex;justify-content:space-between"><strong>${OX.esc(r.requested_bank_name)} — <span class="mono">${OX.esc(r.requested_account_number)}</span></strong><span class="badge ${r.status === 'approved' ? 'badge-emerald' : (r.status === 'rejected' ? 'badge-rose' : 'badge-amber')}">${OX.esc(r.status)}</span></div><div class="text-muted" style="font-size:.78rem;margin-top:3px">${OX.esc(r.requested_account_holder_name)} • ${OX.esc(r.requested_bank_branch)}</div></div>`).join('') || '<div class="text-muted" style="font-size:.83rem">Chưa có yêu cầu thay đổi nào.</div>'}
+          ${reqs.map((r) => `<div style="padding:11px;border-radius:11px;background:#f8fbff;border:1px solid var(--border)"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><strong>${OX.esc(r.requested_bank_name)} — <span class="mono">${OX.esc(r.requested_account_number)}</span></strong><span class="badge ${r.status === 'approved' ? 'badge-emerald' : (r.status === 'rejected' ? 'badge-rose' : 'badge-amber')}">${r.status === 'approved' ? 'Đã duyệt' : (r.status === 'rejected' ? 'Từ chối' : 'Đang duyệt')}</span></div><div class="text-muted" style="font-size:.78rem;margin-top:3px">${OX.esc(r.requested_account_holder_name)} • ${OX.esc(r.requested_bank_branch)}</div></div>`).join('') || '<div class="text-muted" style="font-size:.83rem">Chưa có yêu cầu thay đổi nào.</div>'}
         </div>
       </div>
     </div>
   `;
   root.innerHTML = OX.renderAppShell('profile', html);
   OX.bindShellEvents();
+
+  const sel = document.getElementById('bk-select');
+  const filterInp = document.getElementById('bk-filter');
+  const rebuildOptions = (q = '', selectedVal = sel.value) => {
+    const query = q.trim().toLowerCase();
+    const matched = query ? banks.filter((b) => b.toLowerCase().includes(query)) : banks;
+    sel.innerHTML = `<option value="">— ${matched.length} ngân hàng phù hợp —</option>` +
+      matched.map((b) => `<option value="${OX.esc(b)}" ${b === selectedVal ? 'selected' : ''}>${OX.esc(b)}</option>`).join('');
+    if (query && matched.length === 1) sel.value = matched[0];
+  };
+  filterInp.addEventListener('input', () => rebuildOptions(filterInp.value, sel.value));
+
+  document.querySelectorAll('[data-qbank]').forEach((btn) => btn.addEventListener('click', () => {
+    const target = btn.dataset.qbank;
+    filterInp.value = '';
+    rebuildOptions('', target);
+    sel.value = target;
+    document.querySelectorAll('[data-qbank]').forEach((x) => x.classList.toggle('active', x === btn));
+  }));
+
   document.getElementById('f-bank').addEventListener('submit', async (e) => {
     e.preventDefault();
     try { const r = await OX.api('/api/profile/bank-requests', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); OX.toast(r.message, 'success'); renderBankInfo(root); }

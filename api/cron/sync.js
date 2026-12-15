@@ -4,7 +4,7 @@ import { syncThoSanSaleNow } from '../../lib/sync.js';
 export default async function handler(req, res) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   try {
-    const result = await syncThoSanSaleNow(req, false);
+    const result = await syncThoSanSaleNow(req, false, false);
     res.statusCode = 200;
     return res.end(JSON.stringify({ ok: result.status === 'ok', ...result }));
   } catch (err) {
