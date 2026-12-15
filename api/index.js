@@ -16,16 +16,24 @@ import {
 } from '../lib/crypto.js';
 import {
   calcOrderFeeBreakdown,
+  createDbSnapshot,
+  exportFullDatabase,
+  getDbDiagnostics,
+  getDbProviderLabel,
   getDynamicRanks,
   getStorageMode,
   getSystemSettings,
   loadMediaFile,
+  migrateFromExternalPostgres,
   mutateState,
   nextId,
   nowIso,
   readPgEventsSince,
   readState,
+  restoreFromSnapshotId,
+  restoreFullDatabase,
   saveMediaDataUrl,
+  touchDbKeepalive,
 } from '../lib/store.js';
 import {
   addNotification,
@@ -269,6 +277,17 @@ export default async function handler(req, res) {
       }
     }
 
+    // ==================== HEALTH & KEEP-ALIVE ====================
+    if (routePath === '/health' && method === 'GET') {
+      const ka = await touchDbKeepalive();
+      return json(res, 200, {
+        ok: true,
+        storage_mode: getStorageMode(),
+        provider: getDbProviderLabel(),
+        updated_at: ka.updated_at || null,
+      });
+    }
+
     // ==================== PUBLIC WEBHOOK & CRON (BEFORE AUTH GUARD!) ====================
     if (routePath === '/telegram/webhook') {
       if (method !== 'POST') {
@@ -286,8 +305,9 @@ export default async function handler(req, res) {
 
     if (routePath === '/cron/sync') {
       try {
+        const keepalive = await touchDbKeepalive();
         const result = await syncThoSanSaleNow(req, false, false);
-        return json(res, 200, { ok: result.status === 'ok', ...result });
+        return json(res, 200, { ok: true, keepalive, sync_ok: result.status === 'ok', ...result });
       } catch (err) {
         return json(res, 500, { ok: false, error: err.message });
       }
@@ -1140,6 +1160,7 @@ export default async function handler(req, res) {
           recent_submissions: recentSubs,
           recent_withdrawals: recentWds,
           storage_mode: getStorageMode(),
+          db_provider: getDbProviderLabel(),
           public_origin: getPublicOrigin(req),
           sync: sanitizeSyncSettings(state.sync_settings),
           settings: getSystemSettings(state),
@@ -1547,6 +1568,59 @@ export default async function handler(req, res) {
         if (!d.data_url) return json(res, 422, { error: 'Thiếu dữ liệu ảnh hoặc GIF' });
         const url = await saveMediaDataUrl(d.data_url);
         return json(res, 201, { url, message: 'Đã tải ảnh/GIF lên thành công' });
+      }
+
+      if (routePath === '/admin/db/status' && method === 'GET') {
+        const diag = await getDbDiagnostics();
+        return json(res, 200, diag);
+      }
+
+      if (routePath === '/admin/db/snapshot' && method === 'POST') {
+        const d = await readJson(req);
+        const label = String(d.label || 'manual').trim().slice(0, 60) || 'manual';
+        const snap = await createDbSnapshot(label);
+        return json(res, 201, { snapshot: snap, message: `Đã tạo bản sao lưu #${snap?.id || ''} thành công` });
+      }
+
+      if (routePath === '/admin/db/export' && method === 'GET') {
+        const bundle = await exportFullDatabase();
+        const stamp = nowIso().slice(0, 10);
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="orderx-backup-${stamp}.json"`);
+        res.setHeader('Cache-Control', 'no-store');
+        return res.end(JSON.stringify(bundle));
+      }
+
+      if (routePath === '/admin/db/import' && method === 'POST') {
+        const d = await readJson(req);
+        const bundle = d?.bundle || d;
+        const summary = await restoreFullDatabase(bundle, 'pre-import');
+        return json(res, 200, {
+          summary,
+          message: `Đã khôi phục dữ liệu thành công (${summary.users} thành viên, ${summary.submissions} đơn nộp, ${summary.media} ảnh/GIF). Đã tự lưu bản dự phòng trước đó.`,
+        });
+      }
+
+      const mRestoreSnap = routePath.match(/^\/admin\/db\/restore-snapshot\/(\d+)$/);
+      if (mRestoreSnap && method === 'POST') {
+        const sid = Number(mRestoreSnap[1]);
+        const summary = await restoreFromSnapshotId(sid);
+        return json(res, 200, {
+          summary,
+          message: `Đã khôi phục về bản sao lưu #${sid} (${summary.users} thành viên, ${summary.submissions} đơn nộp).`,
+        });
+      }
+
+      if (routePath === '/admin/db/migrate' && method === 'POST') {
+        const d = await readJson(req);
+        const sourceUrl = String(d.source_url || '').trim();
+        if (!sourceUrl) return json(res, 422, { error: 'Nhập chuỗi kết nối PostgreSQL cũ (postgresql://...)' });
+        const summary = await migrateFromExternalPostgres(sourceUrl);
+        return json(res, 200, {
+          summary,
+          message: `Đã di chuyển toàn bộ dữ liệu sang DB hiện tại (${summary.users} thành viên, ${summary.submissions} đơn nộp, ${summary.tasks} nhiệm vụ, ${summary.media} ảnh/GIF)!`,
+        });
       }
 
       if (routePath === '/admin/notifications/broadcast' && method === 'POST') {

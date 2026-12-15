@@ -329,8 +329,8 @@ async function refreshOverviewBadges() {
     setNavBadge('nb-ch', ADM.kpis.unread_support_messages || 0);
     const db = document.getElementById('adm-db-pill');
     if (db) {
-      db.textContent = r.storage_mode === 'postgres' ? 'PostgreSQL Cloud' : (r.storage_mode === 'local-json' ? 'Local JSON DB' : 'Vercel /tmp');
-      db.className = `badge ${r.storage_mode === 'postgres' ? 'badge-ok' : 'badge-neutral'} hide-mobile`;
+      db.textContent = r.db_provider || (r.storage_mode === 'postgres' ? 'PostgreSQL Cloud' : (r.storage_mode === 'local-json' ? 'Local JSON DB' : 'Vercel /tmp'));
+      db.className = `badge ${r.storage_mode === 'postgres' ? 'badge-ok' : 'badge-warn'} hide-mobile`;
     }
     return r;
   } catch { return null; }
@@ -1611,6 +1611,39 @@ async function viewSettings(view) {
 
       <div><button type="submit" class="btn btn-primary btn-lg">Lưu toàn bộ cài đặt hệ thống</button></div>
     </form>
+
+    <div class="panel" id="db-guard-panel" style="margin-top:20px;border-color:var(--ok-border, var(--line))">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">Bảo vệ, Sao lưu & Di chuyển Cơ sở dữ liệu</h2>
+          <div class="text-muted" style="font-size:.8125rem">Hệ thống tự động tạo bản sao lưu định kỳ mỗi 30 phút trong PostgreSQL Cloud để chống mất dữ liệu khi Redeploy hoặc thao tác nhầm.</div>
+        </div>
+        <span id="db-status-badge" class="badge badge-neutral">Đang kiểm tra DB...</span>
+      </div>
+
+      <div id="db-stats-row" class="grid-3" style="margin-bottom:14px"></div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
+        <button type="button" id="db-btn-snap" class="btn btn-primary btn-sm">Tạo bản sao lưu ngay</button>
+        <a href="/api/admin/db/export" id="db-btn-export" class="btn btn-secondary btn-sm" download>Tải file Backup (.json)</a>
+        <input type="file" id="db-import-file" accept=".json,application/json" style="display:none">
+        <button type="button" id="db-btn-import" class="btn btn-soft btn-sm">Khôi phục từ file (.json)</button>
+      </div>
+
+      <div style="margin-bottom:16px">
+        <div style="font-size:.8125rem;font-weight:700;margin-bottom:8px;color:var(--text)">Các điểm sao lưu tự động trên Cloud (Khôi phục 1 chạm)</div>
+        <div id="db-snap-list" class="text-muted" style="font-size:.85rem">Đang tải danh sách sao lưu...</div>
+      </div>
+
+      <div style="padding:14px;border-radius:10px;background:var(--surface-subtle);border:1px solid var(--line)">
+        <div style="font-size:.875rem;font-weight:700;margin-bottom:4px">Di chuyển toàn bộ dữ liệu từ PostgreSQL cũ (VD: Neon → Supabase)</div>
+        <div class="text-muted" style="font-size:.8125rem;margin-bottom:10px">Khi Neon hết giới hạn quota đầu tháng (hoặc tạm mở khóa), dán chuỗi <code>postgresql://...</code> cũ vào đây để kéo 100% thành viên, số dư, đơn nộp, ảnh & cấu hình sang DB hiện tại. Hệ thống tự lưu bản dự phòng trước khi ghi đè.</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <input id="db-mig-url" class="input mono" type="password" autocomplete="off" placeholder="postgresql://user:pass@host/db?sslmode=require" style="flex:1;min-width:220px">
+          <button type="button" id="db-btn-mig" class="btn btn-secondary btn-sm">Kéo dữ liệu từ DB cũ</button>
+        </div>
+      </div>
+    </div>
   `;
 
   const paintOrderFeeSim = () => {
@@ -1632,6 +1665,109 @@ async function viewSettings(view) {
   document.getElementById('cs-go-popup')?.addEventListener('click', (e) => {
     e.preventDefault();
     goSection('popup', true);
+  });
+
+  async function loadDbStatusPanel() {
+    const badge = document.getElementById('db-status-badge');
+    const stats = document.getElementById('db-stats-row');
+    const list = document.getElementById('db-snap-list');
+    if (!badge || !stats || !list) return;
+    try {
+      const d = await ADM.api('/api/admin/db/status');
+      badge.textContent = d.persistent ? `${d.provider} (An toàn — Không mất khi Redeploy)` : `${d.provider} — CẢNH BÁO TẠM THỜI`;
+      badge.className = `badge ${d.persistent ? 'badge-ok' : 'badge-err'}`;
+      const c = d.counts || {};
+      stats.innerHTML = `
+        <div style="padding:10px 12px;border-radius:8px;background:var(--surface-subtle);border:1px solid var(--line)">
+          <div class="text-muted" style="font-size:.75rem">Dữ liệu hiện có</div>
+          <div class="mono" style="font-weight:700;font-size:.92rem;margin-top:2px">${c.users || 0} user • ${c.submissions || 0} đơn • ${c.withdrawals || 0} rút</div>
+        </div>
+        <div style="padding:10px 12px;border-radius:8px;background:var(--surface-subtle);border:1px solid var(--line)">
+          <div class="text-muted" style="font-size:.75rem">Ảnh/GIF & Dung lượng state</div>
+          <div class="mono" style="font-weight:700;font-size:.92rem;margin-top:2px">${c.media || 0} file • ~${d.state_kb || 0} KB</div>
+        </div>
+        <div style="padding:10px 12px;border-radius:8px;background:var(--surface-subtle);border:1px solid var(--line)">
+          <div class="text-muted" style="font-size:.75rem">Nguồn kết nối đang dùng</div>
+          <div class="mono" style="font-weight:700;font-size:.92rem;margin-top:2px">${ADM.esc(d.env_source || 'none')} • ${(d.backups || []).length} snapshot</div>
+        </div>
+      `;
+      const snaps = d.backups || [];
+      if (snaps.length === 0) {
+        list.innerHTML = '<div style="padding:10px 12px;border-radius:8px;background:var(--surface-subtle);border:1px dashed var(--line)">Chưa có bản sao lưu nào — bấm <strong>Tạo bản sao lưu ngay</strong> ở trên hoặc đợi hệ thống tự chụp sau khi có thay đổi.</div>';
+      } else {
+        list.innerHTML = `<div class="table-wrap"><table class="table"><thead><tr><th>#</th><th>Loại</th><th>Dữ liệu</th><th>Thời gian</th><th></th></tr></thead><tbody>${
+          snaps.slice(0, 10).map((b) => {
+            const dt = b.created_at ? new Date(b.created_at).toLocaleString('vi-VN') : '';
+            const lbl = b.label === 'auto' ? '<span class="badge badge-neutral">Tự động</span>' : `<span class="badge badge-accent">${ADM.esc(b.label)}</span>`;
+            return `<tr><td class="mono">#${b.id}</td><td>${lbl}</td><td class="mono">${b.users_count} user • ${b.submissions_count} đơn • ${b.tasks_count} kèo</td><td style="font-size:.8rem;color:var(--muted)">${ADM.esc(dt)}</td><td style="text-align:right"><button type="button" class="btn btn-secondary btn-sm" data-restore-snap="${b.id}">Khôi phục</button></td></tr>`;
+          }).join('')
+        }</tbody></table></div>`;
+        list.querySelectorAll('[data-restore-snap]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const sid = btn.dataset.restoreSnap;
+            if (!confirm(`Khôi phục toàn bộ dữ liệu về bản sao lưu #${sid}? Hệ thống sẽ tự chụp bản hiện tại trước khi khôi phục.`)) return;
+            try {
+              btn.disabled = true;
+              const res = await ADM.api(`/api/admin/db/restore-snapshot/${sid}`, { method: 'POST' });
+              ADM.toast(res.message, 'success');
+              refreshOverviewBadges();
+              loadDbStatusPanel();
+            } catch (err) { ADM.toast(err.message, 'error'); btn.disabled = false; }
+          });
+        });
+      }
+    } catch (err) {
+      badge.textContent = 'Lỗi kiểm tra DB';
+      badge.className = 'badge badge-err';
+      list.textContent = err.message || 'Không tải được trạng thái DB';
+    }
+  }
+  loadDbStatusPanel();
+
+  document.getElementById('db-btn-snap')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const res = await ADM.api('/api/admin/db/snapshot', { method: 'POST', body: { label: 'manual' } });
+      ADM.toast(res.message, 'success');
+      loadDbStatusPanel();
+    } catch (err) { ADM.toast(err.message, 'error'); }
+    finally { btn.disabled = false; }
+  });
+
+  document.getElementById('db-btn-import')?.addEventListener('click', () => {
+    document.getElementById('db-import-file')?.click();
+  });
+  document.getElementById('db-import-file')?.addEventListener('change', async (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    if (!confirm(`Khôi phục toàn bộ database từ file "${f.name}"? Bản hiện tại sẽ được tự sao lưu trước.`)) return;
+    try {
+      const text = await f.text();
+      const parsed = JSON.parse(text);
+      const res = await ADM.api('/api/admin/db/import', { method: 'POST', body: { bundle: parsed } });
+      ADM.toast(res.message, 'success');
+      refreshOverviewBadges();
+      loadDbStatusPanel();
+    } catch (err) { ADM.toast(err.message || 'File backup không hợp lệ', 'error'); }
+  });
+
+  document.getElementById('db-btn-mig')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const inp = document.getElementById('db-mig-url');
+    const url = (inp?.value || '').trim();
+    if (!url) { ADM.toast('Hãy dán chuỗi postgresql:// của DB cũ trước', 'warning'); return; }
+    if (!confirm('Kéo toàn bộ dữ liệu từ DB cũ sang DB hiện tại? Bản hiện tại sẽ được tự sao lưu trước khi ghi đè.')) return;
+    btn.disabled = true;
+    try {
+      const res = await ADM.api('/api/admin/db/migrate', { method: 'POST', body: { source_url: url } });
+      if (inp) inp.value = '';
+      ADM.toast(res.message, 'success');
+      refreshOverviewBadges();
+      loadDbStatusPanel();
+    } catch (err) { ADM.toast(err.message, 'error'); }
+    finally { btn.disabled = false; }
   });
 
   document.getElementById('f-sys').addEventListener('submit', async (e) => {
