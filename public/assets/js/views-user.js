@@ -291,7 +291,7 @@ export async function renderTasks(root) {
   // Live WS/SSE update when tasks change in background!
   const onWs = (e) => {
     const evt = e.detail || {};
-    if (['task_added', 'task_updated', 'task_closed', 'slots_changed'].includes(evt.type)) {
+    if (['task_added', 'task_updated', 'task_closed', 'slots_changed', 'settings_updated'].includes(evt.type)) {
       fetchFresh(evt.payload?.task_id || null);
     }
   };
@@ -387,8 +387,8 @@ export async function renderTaskDetail(root, taskId) {
             <div class="metric-cell profit"><div class="metric-cell-label">Công dự kiến</div><div class="metric-cell-val mono" style="font-size:1.0625rem">${OX.vnd(task.earning_min)} – ${OX.vnd(task.earning_max)}</div></div>
             <div class="metric-cell qty"><div class="metric-cell-label">Số lượng cần đặt</div><div class="metric-cell-val mono" style="font-size:1.0625rem">${totalQty} sản phẩm</div></div>
           </div>
-          <div style="padding:10px 12px;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent-border);font-size:.8125rem;margin-bottom:16px">
-            <strong>Công thức tính công:</strong> <span class="mono">Giá chốt (${OX.vnd(target)}) − Giá mua${bonus > 0 ? ' + Thưởng (' + OX.vnd(bonus) + ')' : ''}</span>
+          <div id="td-formula-box" style="padding:10px 12px;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent-border);font-size:.8125rem;margin-bottom:16px">
+            <strong>Công thức tính công:</strong> <span class="mono" id="td-formula-txt"></span>
           </div>
           <h2 style="font-size:.9375rem;margin-bottom:8px">Hướng dẫn & lưu ý đặt đơn</h2>
           <div style="white-space:pre-line;font-size:.875rem;color:var(--text-secondary);background:var(--surface-subtle);padding:12px 14px;border-radius:8px;border:1px solid var(--line)">${OX.esc(task.description || 'Mua đúng link và đúng số lượng yêu cầu.')}</div>
@@ -509,18 +509,38 @@ export async function renderTaskDetail(root, taskId) {
   document.querySelectorAll('[data-copy-link]').forEach((b) => b.addEventListener('click', () => OX.copy(b.dataset.copyLink, 'Đã sao chép đường dẫn sản phẩm')));
   document.querySelectorAll('[data-lb]').forEach((el) => el.addEventListener('click', () => OX.openLightbox(el.dataset.lb)));
 
-  const priceEl = document.getElementById('sp-price');
-  priceEl.addEventListener('input', () => {
+  const updateFormulaAndCalc = () => {
+    const fRule = OX.formatOrderFeeRule();
+    const fLbl = OX.settings?.order_fee_label || 'Phí dịch vụ & đối soát';
+    const fEl = document.getElementById('td-formula-txt');
+    if (fEl) {
+      const baseExpr = `Giá chốt (${OX.vnd(target)}) − Giá mua${bonus > 0 ? ' + Thưởng (' + OX.vnd(bonus) + ')' : ''}`;
+      fEl.textContent = fRule ? `(${baseExpr}) − ${fLbl} (${fRule})` : baseExpr;
+    }
     const buy = Number(priceEl.value || 0);
     const box = document.getElementById('pc-box');
     const val = document.getElementById('pc-val');
     const hint = document.getElementById('pc-hint');
-    if (!buy) { box.classList.remove('negative'); val.textContent = '—'; hint.textContent = 'Nhập giá mua thực tế để tính'; return; }
-    const net = (target - buy) + bonus;
-    val.textContent = (net >= 0 ? '+' : '') + OX.vnd(net);
-    box.classList.toggle('negative', net < 0);
-    hint.textContent = net < 0 ? 'Giá mua đang cao hơn giá chốt' : `Biên lợi nhuận ~${target > 0 ? ((net / target) * 100).toFixed(1) : 0}%`;
-  });
+    if (!buy) { box.classList.remove('negative'); val.textContent = '—'; hint.textContent = fRule ? `Nhập giá mua để tính (đã trừ ${fLbl} ${fRule})` : 'Nhập giá mua thực tế để tính'; return; }
+    const gross = (target - buy) + bonus;
+    const calc = OX.calcOrderFee(gross);
+    val.textContent = (calc.net >= 0 ? '+' : '') + OX.vnd(calc.net);
+    box.classList.toggle('negative', calc.net < 0);
+    if (calc.gross < 0) {
+      hint.textContent = 'Giá mua đang cao hơn giá chốt';
+    } else if (calc.fee > 0) {
+      hint.textContent = `Công gộp ${OX.vnd(calc.gross)} − ${calc.label} (${OX.vnd(calc.fee)})`;
+    } else {
+      hint.textContent = `Biên lợi nhuận ~${target > 0 ? ((calc.net / target) * 100).toFixed(1) : 0}%`;
+    }
+  };
+  const priceEl = document.getElementById('sp-price');
+  priceEl.addEventListener('input', updateFormulaAndCalc);
+  updateFormulaAndCalc();
+
+  const onDetailWs = (e) => { if (e.detail?.type === 'settings_updated') updateFormulaAndCalc(); };
+  window.addEventListener('orderx:ws', onDetailWs);
+  OX.onCleanup(() => window.removeEventListener('orderx:ws', onDetailWs));
 
   let files = [];
   const paintThumbs = () => {
@@ -651,7 +671,11 @@ export async function renderHistory(root) {
               <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:5px">${OX.platformBadge(s.platform_snapshot)}${stB}<span class="mono text-muted" style="font-size:.75rem">#${s.id} • ${OX.esc(s.created_at)}</span></div>
               <a href="/tasks/${s.task_id}" data-link style="font-weight:700">${OX.esc(s.task_title_snapshot)}</a>
             </div>
-            <div style="text-align:right"><div class="text-muted" style="font-size:.75rem">${s.status === 'completed' ? 'Công đã nhận' : 'Công dự kiến'}</div><div class="mono ${earn >= 0 ? 'text-ok' : 'text-danger'}" style="font-size:1.0625rem;font-weight:700">${earn >= 0 ? '+' : ''}${OX.vnd(earn)}</div></div>
+            <div style="text-align:right">
+              <div class="text-muted" style="font-size:.75rem">${s.status === 'completed' ? 'Công đã nhận' : 'Công thực nhận (dự kiến)'}</div>
+              <div class="mono ${earn >= 0 ? 'text-ok' : 'text-danger'}" style="font-size:1.0625rem;font-weight:700">${earn >= 0 ? '+' : ''}${OX.vnd(earn)}</div>
+              ${Number(s.platform_fee || 0) > 0 ? `<div class="mono text-muted" style="font-size:.72rem">Gộp ${OX.vnd(s.gross_earning)} • Phí −${OX.vnd(s.platform_fee)}</div>` : ''}
+            </div>
           </div>
           <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:.8125rem;color:var(--text-secondary)">
             <span>Mã đơn: <strong class="mono">${OX.esc(s.order_code)}</strong></span>

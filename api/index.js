@@ -15,6 +15,7 @@ import {
   verifySessionToken,
 } from '../lib/crypto.js';
 import {
+  calcOrderFeeBreakdown,
   getDynamicRanks,
   getStorageMode,
   getSystemSettings,
@@ -143,8 +144,12 @@ function getCurrentUser(state, req) {
   return u || null;
 }
 
-function formatTaskForClient(t, accSet = new Set(), subSet = new Set(), isAdmin = false) {
+function formatTaskForClient(t, accSet = new Set(), subSet = new Set(), isAdmin = false, sys = null) {
   const effective = t.local_price_override != null ? Number(t.local_price_override) : Number(t.effective_target_price || 0);
+  const rawMin = Number(t.earning_min || 0);
+  const rawMax = Number(t.earning_max || 0);
+  const netMin = sys ? calcOrderFeeBreakdown(rawMin, sys).net_earning : rawMin;
+  const netMax = sys ? calcOrderFeeBreakdown(rawMax, sys).net_earning : rawMax;
   const imgs = (t.template_images || []).map((img) => ({
     ...img,
     proxy_url: img?.url && String(img.url).includes('thosansale.com') ? `/api/media-proxy?url=${encodeURIComponent(img.url)}` : (img?.url || ''),
@@ -165,8 +170,10 @@ function formatTaskForClient(t, accSet = new Set(), subSet = new Set(), isAdmin 
     address_detail: t.address_detail || '',
     effective_target_price: effective,
     bonus: Number(t.bonus || 0),
-    earning_min: Number(t.earning_min || 0),
-    earning_max: Number(t.earning_max || 0),
+    earning_min: netMin,
+    earning_max: netMax,
+    gross_earning_min: rawMin,
+    gross_earning_max: rawMax,
     max_submissions: t.max_submissions != null ? Number(t.max_submissions) : null,
     remaining_submissions: t.remaining_submissions != null ? Number(t.remaining_submissions) : null,
     status: t.status || 'active',
@@ -193,6 +200,7 @@ function formatTaskForClient(t, accSet = new Set(), subSet = new Set(), isAdmin 
 
 function getVisibleTasks(state, userId, isAdmin = false) {
   const cfg = state.sync_settings || {};
+  const sys = getSystemSettings(state);
   const hasLive = (state.tasks || []).some((t) => t.external_source === 'thosansale' && t.status === 'active');
   const rows = (state.tasks || []).filter((t) => {
     if (t.status !== 'active') return false;
@@ -206,7 +214,7 @@ function getVisibleTasks(state, userId, isAdmin = false) {
   const latestEventId = (state.realtime_events || []).reduce((m, e) => Math.max(m, Number(e.id || 0)), 0);
 
   const payload = {
-    tasks: rows.map((r) => formatTaskForClient(r, accSet, subSet, isAdmin)),
+    tasks: rows.map((r) => formatTaskForClient(r, accSet, subSet, isAdmin, sys)),
     latest_event_id: latestEventId,
     community: getPublicCommunityLinks(cfg),
   };
@@ -572,7 +580,7 @@ export default async function handler(req, res) {
       if (!t) return json(res, 404, { error: 'Nhiệm vụ không tồn tại' });
       const accSet = new Set((state.task_acceptances || []).filter((a) => a.user_id === user.id).map((a) => Number(a.task_id)));
       const subSet = new Set((state.submissions || []).filter((s) => s.user_id === user.id && !s.is_deleted).map((s) => Number(s.task_id)));
-      return json(res, 200, { task: formatTaskForClient(t, accSet, subSet, isAdmin) });
+      return json(res, 200, { task: formatTaskForClient(t, accSet, subSet, isAdmin, getSystemSettings(state)) });
     }
 
     const mTaskAccept = routePath.match(/^\/tasks\/(\d+)\/accept$/);
@@ -644,9 +652,14 @@ export default async function handler(req, res) {
         if (st.submissions.some((s) => !s.is_deleted && s.status !== 'rejected' && s.order_code.toLowerCase() === orderCode.toLowerCase())) {
           throw new Error('Mã đơn hàng này đã được nộp trên hệ thống');
         }
+        const sys = getSystemSettings(st);
         const targetPrice = task.local_price_override != null ? Number(task.local_price_override) : Number(task.effective_target_price || 0);
+        const baseTargetPrice = Number(task.base_target_price ?? targetPrice);
         const bonus = Number(task.bonus || 0);
-        const est = (targetPrice - purchasePrice) + bonus;
+        const gross = (targetPrice - purchasePrice) + bonus;
+        const feeCalc = calcOrderFeeBreakdown(gross, sys);
+        const est = feeCalc.net_earning;
+        const adminProfit = Math.max(0, feeCalc.platform_fee + (baseTargetPrice - targetPrice));
 
         if (!st.task_acceptances.some((a) => a.user_id === user.id && a.task_id === taskId)) {
           st.task_acceptances.push({ user_id: user.id, task_id: taskId, accepted_at: nowIso() });
@@ -655,7 +668,13 @@ export default async function handler(req, res) {
         const item = {
           id: nextId(st, 'submissions'), user_id: user.id, task_id: taskId,
           task_title_snapshot: task.title, platform_snapshot: task.platform || 'tiktok',
+          base_target_price_snapshot: baseTargetPrice,
           target_price_snapshot: targetPrice, bonus_snapshot: bonus, purchase_price: purchasePrice,
+          gross_earning: feeCalc.gross_earning,
+          platform_fee: feeCalc.platform_fee,
+          platform_fee_percent_snapshot: feeCalc.fee_percent,
+          platform_fee_fixed_snapshot: feeCalc.fee_fixed,
+          admin_profit_snapshot: adminProfit,
           estimated_earning: est, final_earning: 0, order_code: orderCode, tracking_code: '',
           user_note: userNote, proof_images: savedUrls, delivery_images: [], delivery_date: '', shipper_name: '',
           status: 'pending', is_admin_approved: false, admin_note: '', admin_reviewed_at: null,
@@ -668,14 +687,19 @@ export default async function handler(req, res) {
           if (task.remaining_submissions === 0) task.status = 'sold_out';
           emitRealtime(st, { type: 'slots_changed', scope: 'all', payload: { task_id: task.id, remaining_submissions: task.remaining_submissions, status: task.status } });
         }
-        emitRealtime(st, { type: 'submission_updated', scope: `user:${user.id}`, payload: { submission: item } });
+        const safeForUser = { ...item };
+        delete safeForUser.base_target_price_snapshot;
+        delete safeForUser.admin_profit_snapshot;
+        emitRealtime(st, { type: 'submission_updated', scope: `user:${user.id}`, payload: { submission: safeForUser } });
         emitRealtime(st, { type: 'admin_refresh', scope: 'admin', payload: { entity: 'submissions', id: item.id } });
         tgState = st;
         tgPayload = {
           submission_id: item.id, username: user.username, task_title: task.title,
-          order_code: orderCode, purchase_price: purchasePrice, target_price: targetPrice, estimated_earning: est,
+          order_code: orderCode, purchase_price: purchasePrice, target_price: targetPrice,
+          gross_earning: feeCalc.gross_earning, platform_fee: feeCalc.platform_fee,
+          admin_profit: adminProfit, estimated_earning: est,
         };
-        return item;
+        return safeForUser;
       });
 
       if (tgState && tgPayload) {
@@ -688,7 +712,17 @@ export default async function handler(req, res) {
     }
 
     if (routePath === '/submissions/my-history' && method === 'GET') {
-      const items = (state.submissions || []).filter((s) => Number(s.user_id) === Number(user.id) && !s.is_deleted).sort((a, b) => b.id - a.id);
+      const items = (state.submissions || [])
+        .filter((s) => Number(s.user_id) === Number(user.id) && !s.is_deleted)
+        .sort((a, b) => b.id - a.id)
+        .map((s) => {
+          const copy = { ...s };
+          delete copy.base_target_price_snapshot;
+          delete copy.admin_profit_snapshot;
+          delete copy.final_admin_profit;
+          delete copy.tg_admin_messages;
+          return copy;
+        });
       const counts = { pending: 0, approved: 0, completed: 0, rejected: 0 };
       let estSum = 0;
       let compSum = 0;
@@ -792,12 +826,22 @@ export default async function handler(req, res) {
         if (!old || old.status !== 'rejected' || !old.can_resubmit || old.resubmitted_submission_id) {
           throw new Error('Bài nộp không đủ điều kiện nộp lại');
         }
+        const sys = getSystemSettings(st);
         const price = Number(d.purchase_price || old.purchase_price);
-        const est = (Number(old.target_price_snapshot) - price) + Number(old.bonus_snapshot || 0);
+        const gross = (Number(old.target_price_snapshot) - price) + Number(old.bonus_snapshot || 0);
+        const feeCalc = calcOrderFeeBreakdown(gross, sys);
+        const est = feeCalc.net_earning;
+        const baseTarget = Number(old.base_target_price_snapshot ?? old.target_price_snapshot);
+        const adminProfit = Math.max(0, feeCalc.platform_fee + (baseTarget - Number(old.target_price_snapshot || 0)));
         const newSub = {
           ...old,
           id: nextId(st, 'submissions'),
           purchase_price: price,
+          gross_earning: feeCalc.gross_earning,
+          platform_fee: feeCalc.platform_fee,
+          platform_fee_percent_snapshot: feeCalc.fee_percent,
+          platform_fee_fixed_snapshot: feeCalc.fee_fixed,
+          admin_profit_snapshot: adminProfit,
           estimated_earning: est,
           order_code: String(d.order_code || old.order_code).trim(),
           user_note: String(d.user_note || '').trim(),
@@ -1040,16 +1084,25 @@ export default async function handler(req, res) {
       if (!isAdmin) return json(res, 403, { error: 'Bạn không có quyền quản trị viên' });
 
       if (routePath === '/admin/overview' && method === 'GET') {
+        const activeSubs = (state.submissions || []).filter((s) => !s.is_deleted);
+        const totalAdminProfit = activeSubs
+          .filter((s) => s.status === 'completed')
+          .reduce((a, s) => a + Number(s.final_admin_profit ?? s.admin_profit_snapshot ?? s.platform_fee ?? 0), 0);
+        const pendingAdminProfit = activeSubs
+          .filter((s) => s.status === 'pending' || s.status === 'exported_for_review')
+          .reduce((a, s) => a + Number(s.admin_profit_snapshot ?? s.platform_fee ?? 0), 0);
         const kpis = {
           total_users: (state.users || []).length,
           active_tasks: (state.tasks || []).filter((t) => t.status === 'active').length,
           synced_tasks: (state.tasks || []).filter((t) => t.external_source === 'thosansale' && t.status === 'active').length,
-          pending_submissions: (state.submissions || []).filter((s) => !s.is_deleted && (s.status === 'pending' || s.status === 'exported_for_review')).length,
+          pending_submissions: activeSubs.filter((s) => s.status === 'pending' || s.status === 'exported_for_review').length,
           pending_withdrawals: (state.withdrawal_requests || []).filter((w) => w.status === 'pending').length,
           pending_withdrawals_amount: (state.withdrawal_requests || []).filter((w) => w.status === 'pending').reduce((a, x) => a + Number(x.amount || 0), 0),
           pending_bank_requests: (state.payment_info_requests || []).filter((r) => r.status === 'pending').length,
           total_paid_rewards: (state.income_transactions || []).filter((t) => Number(t.amount) > 0).reduce((a, x) => a + Number(x.amount || 0), 0),
           total_withdrawn_amount: (state.withdrawal_requests || []).filter((w) => w.status === 'approved').reduce((a, x) => a + Number(x.amount || 0), 0),
+          total_admin_profit: totalAdminProfit,
+          pending_admin_profit: pendingAdminProfit,
           unread_support_messages: (state.support_messages || []).filter((m) => m.sender_role === 'user' && !m.is_read_by_admin).length,
         };
         const recentSubs = (state.submissions || []).filter((s) => !s.is_deleted).sort((a, b) => b.id - a.id).slice(0, 5)
@@ -1084,6 +1137,9 @@ export default async function handler(req, res) {
           if ('max_withdrawal' in d) s.max_withdrawal = Math.max(100000, Number(d.max_withdrawal || 50000000));
           if ('withdrawal_fee_percent' in d) s.withdrawal_fee_percent = Math.max(0, Math.min(20, Number(d.withdrawal_fee_percent || 0)));
           if ('withdrawal_fee_fixed' in d) s.withdrawal_fee_fixed = Math.max(0, Number(d.withdrawal_fee_fixed || 0));
+          if ('order_fee_percent' in d) s.order_fee_percent = Math.max(0, Math.min(80, Number(d.order_fee_percent || 0)));
+          if ('order_fee_fixed' in d) s.order_fee_fixed = Math.max(0, Math.round(Number(d.order_fee_fixed || 0)));
+          if ('order_fee_label' in d) s.order_fee_label = String(d.order_fee_label || 'Phí dịch vụ & đối soát').trim().slice(0, 60);
           if ('withdrawals_enabled' in d) s.withdrawals_enabled = Boolean(d.withdrawals_enabled);
           if ('withdrawal_schedule_note' in d) s.withdrawal_schedule_note = String(d.withdrawal_schedule_note || '').trim().slice(0, 200);
           if ('referral_activation_bonus' in d) s.referral_activation_bonus = Math.max(0, Number(d.referral_activation_bonus || 0));

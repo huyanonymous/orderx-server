@@ -370,16 +370,16 @@ async function viewOverview(view) {
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" id="ov-bcast" class="btn btn-secondary btn-sm">Phát thông báo toàn sàn</button>
         <a href="/admin/popup" data-go="popup" class="btn btn-secondary btn-sm">Thiết kế Popup${sys.popup_enabled ? ' (Đang bật)' : ''}</a>
-        <a href="/admin/settings" data-go="settings" class="btn btn-soft btn-sm">Chỉnh hạn mức rút (${ADM.vnd(sys.min_withdrawal)})</a>
+        <a href="/admin/settings" data-go="settings" class="btn btn-soft btn-sm">Phí đơn (${sys.order_fee_percent || 0}%${Number(sys.order_fee_fixed || 0) > 0 ? ' + ' + ADM.vnd(sys.order_fee_fixed) : ''})</a>
       </div>
     </div>
 
     <div class="kpi-strip">
       <div class="kpi-tile"><div class="kpi-label">Bài nộp chờ duyệt</div><div class="kpi-val num text-warn">${k.pending_submissions || 0}</div><div class="kpi-sub"><a href="/admin/submissions" data-go="submissions" style="color:var(--accent)">Mở hàng chờ duyệt</a></div></div>
       <div class="kpi-tile"><div class="kpi-label">Lệnh rút tiền chờ CK</div><div class="kpi-val num text-danger">${k.pending_withdrawals || 0}</div><div class="kpi-sub num">${ADM.vnd(k.pending_withdrawals_amount || 0)}</div></div>
-      <div class="kpi-tile"><div class="kpi-label">Kèo đang mở / Đồng bộ</div><div class="kpi-val num">${k.active_tasks || 0} / ${k.synced_tasks || 0}</div><div class="kpi-sub num">${s.last_latency_ms || 0}ms • ${s.total_sync_ok || 0} lần OK</div></div>
-      <div class="kpi-tile"><div class="kpi-label">Tổng công đã trả</div><div class="kpi-val num text-ok">${ADM.vnd(k.total_paid_rewards || 0)}</div><div class="kpi-sub num">Đã rút: ${ADM.vnd(k.total_withdrawn_amount || 0)}</div></div>
-      <div class="kpi-tile"><div class="kpi-label">Thành viên / Hỗ trợ</div><div class="kpi-val num">${k.total_users || 0}</div><div class="kpi-sub">${k.unread_support_messages || 0} tin nhắn chưa đọc</div></div>
+      <div class="kpi-tile"><div class="kpi-label">Lợi nhuận / Phí đơn (Admin)</div><div class="kpi-val num text-accent">+${ADM.vnd(k.total_admin_profit || 0)}</div><div class="kpi-sub num">Đang chạy: +${ADM.vnd(k.pending_admin_profit || 0)}</div></div>
+      <div class="kpi-tile"><div class="kpi-label">Tổng công đã trả User</div><div class="kpi-val num text-ok">${ADM.vnd(k.total_paid_rewards || 0)}</div><div class="kpi-sub num">Đã rút: ${ADM.vnd(k.total_withdrawn_amount || 0)}</div></div>
+      <div class="kpi-tile"><div class="kpi-label">Kèo đang mở / Đồng bộ</div><div class="kpi-val num">${k.active_tasks || 0} / ${k.synced_tasks || 0}</div><div class="kpi-sub num">${s.last_latency_ms || 0}ms • ${k.total_users || 0} TV</div></div>
     </div>
 
     <div class="grid-split-even">
@@ -444,7 +444,11 @@ async function viewSubmissions(view) {
                 Mã đơn: <span class="mono">${ADM.esc(s.order_code)}</span> • Vận đơn: <span class="mono">${ADM.esc(s.tracking_code || 'Chưa có')}</span> • Mua: <span class="mono">${ADM.vnd(s.purchase_price)}</span> / Chốt: <span class="mono">${ADM.vnd(s.target_price_snapshot)}</span>
               </div>
             </div>
-            <div class="mono text-ok" style="font-weight:700;font-size:1.125rem">+${ADM.vnd(s.status === 'completed' ? s.final_earning : s.estimated_earning)}</div>
+            <div style="text-align:right">
+              <div class="text-muted" style="font-size:.72rem">Trả User</div>
+              <div class="mono text-ok" style="font-weight:700;font-size:1.125rem">+${ADM.vnd(s.status === 'completed' ? s.final_earning : s.estimated_earning)}</div>
+              ${Number(s.final_admin_profit ?? s.admin_profit_snapshot ?? s.platform_fee ?? 0) > 0 ? `<div class="badge badge-accent mono" style="margin-top:4px">Lời Admin: +${ADM.vnd(s.final_admin_profit ?? s.admin_profit_snapshot ?? s.platform_fee)}</div>` : ''}
+            </div>
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
             <div style="display:flex;gap:6px;flex-wrap:wrap">${imgs || '<span class="text-muted" style="font-size:.75rem">Không có ảnh đính kèm</span>'}</div>
@@ -945,7 +949,8 @@ async function viewBot(view) {
               <tr><td class="mono">/rut</td><td>Admin DM</td><td>Duyệt rút tiền & báo Group ẩn STK</td></tr>
               <tr><td class="mono">/bank</td><td>Admin DM</td><td>Duyệt yêu cầu đổi ngân hàng</td></tr>
               <tr><td class="mono">/sync</td><td>Admin DM</td><td>Đồng bộ kèo nguồn ngay lập tức</td></tr>
-              <tr><td class="mono">/gia % VNĐ</td><td>Admin DM</td><td>Chỉnh tăng giá chốt (VD: /gia 2 20000)</td></tr>
+              <tr><td class="mono">/gia % VNĐ</td><td>Admin DM</td><td>Chỉnh giá chốt (VD: /gia 2 20000 hoặc /gia 0 -10000)</td></tr>
+              <tr><td class="mono">/phidon % VNĐ</td><td>Admin DM</td><td>Đặt phí công đơn hàng để thu lợi nhuận (VD: /phidon 15 5000)</td></tr>
               <tr><td class="mono">/minrut VNĐ</td><td>Admin DM</td><td>Đổi hạn mức rút tối thiểu tức thì</td></tr>
               <tr><td class="mono">/keo</td><td>Group / Chung</td><td>Xem kèo đang mở theo từng sàn</td></tr>
               <tr><td class="mono">/tim từ_khóa</td><td>Group / Chung</td><td>Tìm nhanh kèo theo tên sản phẩm</td></tr>
@@ -1500,6 +1505,37 @@ async function viewSettings(view) {
     </div>
 
     <form id="f-sys" style="display:flex;flex-direction:column;gap:16px">
+      <div class="panel" style="border-color:var(--accent-border)">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">Phí công đơn hàng & Lợi nhuận trung gian (Admin tự set)</h2>
+            <div class="text-muted" style="font-size:.8125rem">Tự động khấu trừ phí dịch vụ trên công mỗi đơn để đảm bảo lợi nhuận cho sàn — cập nhật trực tiếp vào bảng tính công của thành viên.</div>
+          </div>
+          <span id="cs-of-badge" class="badge badge-accent mono">Phí hiện tại</span>
+        </div>
+        <div class="grid-3">
+          <div class="field" style="margin-bottom:0">
+            <label class="field-label" for="cs-ofp">Phí dịch vụ theo % công đơn</label>
+            <div class="input-suffix-wrap"><input id="cs-ofp" class="input mono" type="number" min="0" max="80" step="0.5" value="${s.order_fee_percent ?? 10}"><span class="input-suffix">%</span></div>
+          </div>
+          <div class="field" style="margin-bottom:0">
+            <label class="field-label" for="cs-off">Phí cố định cộng thêm / đơn</label>
+            <div class="input-suffix-wrap"><input id="cs-off" class="input mono" type="number" min="0" step="1" value="${s.order_fee_fixed ?? 0}"><span class="input-suffix">VNĐ</span></div>
+          </div>
+          <div class="field" style="margin-bottom:0">
+            <label class="field-label" for="cs-ofl">Tên hiển thị khoản phí</label>
+            <input id="cs-ofl" class="input" value="${ADM.esc(s.order_fee_label || 'Phí dịch vụ & đối soát')}" placeholder="Phí dịch vụ & đối soát">
+          </div>
+        </div>
+        <div style="margin-top:14px;padding:12px 14px;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent-border);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.875rem">
+            <span style="font-weight:700;color:var(--text)">Mô phỏng thử 1 đơn có công gộp:</span>
+            <input id="cs-of-test" class="input mono" type="number" min="1000" step="1000" value="100000" style="width:130px;min-height:34px;padding:4px 10px">
+          </div>
+          <div id="cs-of-sim" class="mono" style="font-size:.875rem;font-weight:700"></div>
+        </div>
+      </div>
+
       <div class="grid-2">
         <div class="panel">
           <div class="panel-head"><h2 class="panel-title">Hạn mức & Chính sách rút tiền</h2></div>
@@ -1565,6 +1601,22 @@ async function viewSettings(view) {
     </form>
   `;
 
+  const paintOrderFeeSim = () => {
+    const pct = Math.max(0, Math.min(80, Number(document.getElementById('cs-ofp')?.value || 0)));
+    const fix = Math.max(0, Math.round(Number(document.getElementById('cs-off')?.value || 0)));
+    const gross = Math.max(0, Math.round(Number(document.getElementById('cs-of-test')?.value || 100000)));
+    const fee = gross > 0 ? Math.min(gross, Math.round(gross * (pct / 100)) + fix) : 0;
+    const net = gross - fee;
+    const sim = document.getElementById('cs-of-sim');
+    if (sim) {
+      sim.innerHTML = `<span class="text-ok">User nhận: ${ADM.vnd(net)}</span>  |  <span class="text-accent">Admin lời: +${ADM.vnd(fee)}</span>`;
+    }
+    const bd = document.getElementById('cs-of-badge');
+    if (bd) bd.textContent = pct === 0 && fix === 0 ? 'Miễn phí (0 ₫)' : `${pct}%${fix > 0 ? ' + ' + ADM.vnd(fix) : ''} / đơn`;
+  };
+  ['cs-ofp', 'cs-off', 'cs-of-test'].forEach((id) => document.getElementById(id)?.addEventListener('input', paintOrderFeeSim));
+  paintOrderFeeSim();
+
   document.getElementById('cs-go-popup')?.addEventListener('click', (e) => {
     e.preventDefault();
     goSection('popup', true);
@@ -1577,6 +1629,9 @@ async function viewSettings(view) {
         method: 'POST',
         body: {
           site_name: document.getElementById('cs-name').value.trim(),
+          order_fee_percent: Number(document.getElementById('cs-ofp').value),
+          order_fee_fixed: Number(document.getElementById('cs-off').value),
+          order_fee_label: document.getElementById('cs-ofl').value.trim(),
           min_withdrawal: Number(document.getElementById('cs-min').value),
           max_withdrawal: Number(document.getElementById('cs-max').value),
           withdrawal_fee_percent: Number(document.getElementById('cs-fp').value),

@@ -21,6 +21,9 @@ export const OX = {
     max_withdrawal: 50000000,
     withdrawal_fee_percent: 0,
     withdrawal_fee_fixed: 0,
+    order_fee_percent: 10,
+    order_fee_fixed: 0,
+    order_fee_label: 'Phí dịch vụ & đối soát',
     withdrawals_enabled: true,
     withdrawal_schedule_note: 'Đối soát và chuyển khoản vào cuối mỗi ngày (18:00 – 22:00)',
     referral_activation_bonus: 10000,
@@ -65,6 +68,29 @@ export const OX = {
 
   vnd(v) {
     return Math.round(Number(v || 0)).toLocaleString('vi-VN') + '\u00a0₫';
+  },
+
+  calcOrderFee(grossEarning) {
+    const s = this.settings || {};
+    const gross = Math.round(Number(grossEarning || 0));
+    const pct = Math.max(0, Math.min(80, Number(s.order_fee_percent ?? 0)));
+    const fixed = Math.max(0, Math.round(Number(s.order_fee_fixed ?? 0)));
+    const label = s.order_fee_label || 'Phí dịch vụ & đối soát';
+    if (gross <= 0 || (pct === 0 && fixed === 0)) {
+      return { gross, pct, fixed, label, fee: 0, net: gross };
+    }
+    const fee = Math.min(gross, Math.max(0, Math.round(gross * (pct / 100)) + fixed));
+    return { gross, pct, fixed, label, fee, net: gross - fee };
+  },
+
+  formatOrderFeeRule() {
+    const s = this.settings || {};
+    const pct = Math.max(0, Number(s.order_fee_percent ?? 0));
+    const fixed = Math.max(0, Math.round(Number(s.order_fee_fixed ?? 0)));
+    const parts = [];
+    if (pct > 0) parts.push(`${pct}%`);
+    if (fixed > 0) parts.push(this.vnd(fixed));
+    return parts.join(' + ');
   },
 
   platformLabel(p) {
@@ -683,6 +709,7 @@ export const OX = {
         if (evt.type === 'settings_updated' && evt.payload?.settings) {
           const prevPopVer = Number(this.settings?.popup_version || 0);
           this.settings = { ...this.settings, ...evt.payload.settings };
+          this.cache.tasks = null;
           this.refreshAnnouncement();
           const nextPopVer = Number(this.settings?.popup_version || 0);
           if (this.settings.popup_enabled && nextPopVer && nextPopVer !== prevPopVer) {
