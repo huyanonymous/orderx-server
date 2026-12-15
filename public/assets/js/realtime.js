@@ -1,5 +1,5 @@
-// OrderX Unified Realtime Client (Auto WebSocket /ws -> Auto SSE /api/realtime/stream fallback)
-// Keeps ONE persistent live connection per browser tab — zero re-sync or reload when switching tabs!
+// OrderX Unified Realtime Client (Auto WebSocket /ws -> Ultra-Low-Quota SSE /api/realtime/stream)
+// Auto-pauses when browser tab is hidden / phone locked so DB & Serverless quota stay near zero!
 export class RealtimeClient {
   constructor({ onEvent, onStatus }) {
     this.onEvent = onEvent;
@@ -11,19 +11,35 @@ export class RealtimeClient {
     this.retryTimer = null;
     this.transport = 'idle';
     this.wsFailedOnce = false;
+    this._onVisChange = () => {
+      if (this.stopped) return;
+      if (document.hidden) {
+        this.disconnectSockets();
+      } else {
+        clearTimeout(this.retryTimer);
+        this.connect();
+      }
+    };
   }
 
   start(initialEventId = 0) {
     this.stopped = false;
     if (initialEventId > this.lastEventId) this.lastEventId = initialEventId;
-    this.connect();
+    document.removeEventListener('visibilitychange', this._onVisChange);
+    document.addEventListener('visibilitychange', this._onVisChange);
+    if (!document.hidden) this.connect();
+  }
+
+  disconnectSockets() {
+    clearTimeout(this.retryTimer);
+    if (this.ws) { try { this.ws.close(); } catch {} this.ws = null; }
+    if (this.sse) { try { this.sse.close(); } catch {} this.sse = null; }
   }
 
   stop() {
     this.stopped = true;
-    clearTimeout(this.retryTimer);
-    if (this.ws) { try { this.ws.close(); } catch {} this.ws = null; }
-    if (this.sse) { try { this.sse.close(); } catch {} this.sse = null; }
+    document.removeEventListener('visibilitychange', this._onVisChange);
+    this.disconnectSockets();
     this.setStatus('closed');
   }
 
@@ -41,8 +57,7 @@ export class RealtimeClient {
   }
 
   connect() {
-    if (this.stopped) return;
-    // Try native WebSocket first (Node server / VPS); fall back seamlessly to SSE on Serverless (Vercel)
+    if (this.stopped || document.hidden) return;
     const isLocalHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
     if (!this.wsFailedOnce && isLocalHost && 'WebSocket' in window) {
       this.connectWs();
@@ -52,7 +67,7 @@ export class RealtimeClient {
   }
 
   connectWs() {
-    if (this.stopped) return;
+    if (this.stopped || document.hidden) return;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${proto}//${window.location.host}/ws?since=${this.lastEventId}`;
     let opened = false;
@@ -75,13 +90,13 @@ export class RealtimeClient {
       };
       ws.onclose = () => {
         this.ws = null;
-        if (this.stopped) return;
+        if (this.stopped || document.hidden) return;
         if (!opened) {
           this.wsFailedOnce = true;
           this.connectSse();
         } else {
           this.setStatus('reconnecting', 'ws');
-          this.retryTimer = setTimeout(() => this.connect(), 2000);
+          this.retryTimer = setTimeout(() => this.connect(), 3000);
         }
       };
       ws.onerror = () => {
@@ -94,7 +109,7 @@ export class RealtimeClient {
   }
 
   connectSse() {
-    if (this.stopped) return;
+    if (this.stopped || document.hidden) return;
     if (this.sse) { try { this.sse.close(); } catch {} this.sse = null; }
     const url = `/api/realtime/stream?since=${this.lastEventId}`;
     try {
@@ -114,15 +129,14 @@ export class RealtimeClient {
         } catch {}
       });
       es.onerror = () => {
-        if (this.stopped) return;
+        if (this.stopped || document.hidden) return;
         this.setStatus('reconnecting', 'sse');
-        // EventSource closes when Vercel stream finishes (~22s) — cleanly reconnect with latest cursor
         try { es.close(); } catch {}
         this.sse = null;
-        this.retryTimer = setTimeout(() => this.connectSse(), 1500);
+        this.retryTimer = setTimeout(() => this.connectSse(), 4000);
       };
     } catch {
-      this.retryTimer = setTimeout(() => this.connectSse(), 3000);
+      this.retryTimer = setTimeout(() => this.connectSse(), 5000);
     }
   }
 }

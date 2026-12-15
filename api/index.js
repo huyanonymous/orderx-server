@@ -23,6 +23,7 @@ import {
   mutateState,
   nextId,
   nowIso,
+  readPgEventsSince,
   readState,
   saveMediaDataUrl,
 } from '../lib/store.js';
@@ -407,14 +408,14 @@ export default async function handler(req, res) {
       return json(res, 200, mePayload);
     }
 
-    // ==================== AUTH GUARD FOR ALL REMAINING ROUTES ====================
-    const state = await readState();
-    const user = getCurrentUser(state, req);
-    if (!user) return json(res, 401, { error: 'Vui lòng đăng nhập để tiếp tục' });
-    const isAdmin = user.role === 'admin';
-
-    // ==================== PERSISTENT SSE REALTIME STREAM (WORKS ON VERCEL & NODE!) ====================
+    // ==================== ULTRA-LOW-BANDWIDTH SSE REALTIME STREAM (0 FULL-STATE SELECTS!) ====================
     if (routePath === '/realtime/stream' && method === 'GET') {
+      const cookies = parseCookies(req);
+      const decoded = verifySessionToken(cookies.orderx_session);
+      if (!decoded || !decoded.uid) return json(res, 401, { error: 'Vui lòng đăng nhập để tiếp tục' });
+      const sseUid = Number(decoded.uid);
+      const sseRole = String(decoded.role || 'user');
+
       res.statusCode = 200;
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -431,35 +432,40 @@ export default async function handler(req, res) {
         try { res.write(frame); } catch { closed = true; }
       };
 
-      res.write('retry: 2000\n\n');
+      res.write('retry: 4000\n\n');
 
-      // Kick off background sync non-blockingly so stream never stalls
+      // Non-blocking background sync (internally throttled >= 45s & zero DB write when unchanged!)
       maybeAutoSync(req, { maxWaitMs: 0 }).catch(() => {});
 
-      const initBatch = getEventsSince(state, cursor, user.id, user.role);
-      cursor = initBatch.latestId;
-      sendSse('hello', { transport: 'sse', latest_id: cursor });
-      for (const evt of initBatch.events) {
-        sendSse('orderx', evt, evt.id);
+      const isPg = getStorageMode() === 'postgres';
+      try {
+        const initBatch = isPg
+          ? await readPgEventsSince(cursor, sseUid, sseRole)
+          : getEventsSince(await readState(), cursor, sseUid, sseRole);
+        cursor = initBatch.latestId;
+        sendSse('hello', { transport: 'sse', latest_id: cursor });
+        for (const evt of initBatch.events) {
+          sendSse('orderx', evt, evt.id);
+        }
+      } catch {
+        sendSse('hello', { transport: 'sse', latest_id: cursor });
       }
 
-      const unsub = subscribeMemory(user.id, user.role, (evt) => {
+      const unsub = subscribeMemory(sseUid, sseRole, (evt) => {
         if (Number(evt.id) > cursor) {
           cursor = Number(evt.id);
           sendSse('orderx', evt, evt.id);
         }
       });
 
-      // Cross-instance Postgres check every 2.2s for up to 22s (safe within Vercel serverless duration)
-      const isPg = getStorageMode() === 'postgres';
+      // Lightweight delta-only events check every 4.5s (0 rows = ~60 bytes vs ~500KB full JSONB!)
       let ticks = 0;
       const timer = setInterval(async () => {
         if (closed || res.writableEnded) return;
         ticks++;
         try {
           if (isPg) {
-            const fresh = await readState();
-            const batch = getEventsSince(fresh, cursor, user.id, user.role);
+            const batch = await readPgEventsSince(cursor, sseUid, sseRole);
             if (batch.events.length > 0) {
               cursor = batch.latestId;
               for (const evt of batch.events) sendSse('orderx', evt, evt.id);
@@ -469,14 +475,13 @@ export default async function handler(req, res) {
           } else {
             res.write(': ping\n\n');
           }
-          if (ticks % 6 === 0) maybeAutoSync(req, { maxWaitMs: 0 }).catch(() => {});
         } catch {}
-        if (ticks >= 10) {
+        if (ticks >= 4) {
           clearInterval(timer);
           unsub();
           if (!res.writableEnded) res.end();
         }
-      }, 2200);
+      }, 4500);
 
       req.on('close', () => {
         closed = true;
@@ -485,6 +490,12 @@ export default async function handler(req, res) {
       });
       return;
     }
+
+    // ==================== AUTH GUARD FOR ALL REMAINING ROUTES ====================
+    const state = await readState();
+    const user = getCurrentUser(state, req);
+    if (!user) return json(res, 401, { error: 'Vui lòng đăng nhập để tiếp tục' });
+    const isAdmin = user.role === 'admin';
 
     // ==================== PROFILE & BANK INFO ====================
     if (routePath === '/profile/update' && method === 'POST') {
