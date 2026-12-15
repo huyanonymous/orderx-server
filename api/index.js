@@ -55,6 +55,7 @@ import {
   handleTelegramWebhook,
   registerBotCommands,
   registerBotWebhook,
+  trackEntityTelegramMessages,
 } from '../lib/telegram.js';
 
 function json(res, status, data) {
@@ -505,11 +506,14 @@ export default async function handler(req, res) {
         return item;
       });
       if (tgState) {
-        await dispatchTelegramEvent(
+        const tgRes = await dispatchTelegramEvent(
           tgState, 'new_bank_request',
           { request_id: reqItem.id, username: user.username, bank_name: bank, account_number: acc, holder_name: holder, branch },
           req, false
-        ).catch(() => {});
+        ).catch(() => null);
+        if (tgRes?.sent_messages?.length) {
+          await trackEntityTelegramMessages('payment_info_requests', reqItem.id, tgRes.sent_messages);
+        }
       }
       return json(res, 201, { message: 'Đã gửi yêu cầu xác minh ngân hàng', request: reqItem });
     }
@@ -634,7 +638,10 @@ export default async function handler(req, res) {
       });
 
       if (tgState && tgPayload) {
-        await dispatchTelegramEvent(tgState, 'new_submission', tgPayload, req, false).catch(() => {});
+        const tgRes = await dispatchTelegramEvent(tgState, 'new_submission', tgPayload, req, false).catch(() => null);
+        if (tgRes?.sent_messages?.length) {
+          await trackEntityTelegramMessages('submissions', sub.id, tgRes.sent_messages);
+        }
       }
       return json(res, 201, { message: 'Đã nộp bằng chứng đơn hàng', submission: sub });
     }
@@ -657,15 +664,38 @@ export default async function handler(req, res) {
     if (mTrk && method === 'POST') {
       const id = Number(mTrk[1]);
       const d = await readJson(req);
+      const trackingCode = String(d.tracking_code || '').trim();
+      let tgState = null;
       const sub = await mutateState((st) => {
         const s = st.submissions.find((x) => x.id === id && x.user_id === user.id && !x.is_deleted);
         if (!s) throw new Error('Không tìm thấy bài nộp');
         if (s.status === 'completed' || s.status === 'rejected') throw new Error('Không thể sửa mã vận đơn lúc này');
-        s.tracking_code = String(d.tracking_code || '').trim();
+        s.tracking_code = trackingCode;
+        emitRealtime(st, { type: 'submission_updated', scope: `user:${user.id}`, payload: { submission: s } });
         emitRealtime(st, { type: 'admin_refresh', scope: 'admin', payload: { entity: 'submissions', id: s.id } });
+        tgState = st;
         return s;
       });
-      return json(res, 200, { message: 'Đã lưu mã vận đơn', submission: sub });
+      if (tgState && trackingCode) {
+        const tgRes = await dispatchTelegramEvent(
+          tgState, 'tracking_updated',
+          {
+            submission_id: sub.id,
+            username: user.username,
+            task_title: sub.task_title_snapshot,
+            order_code: sub.order_code,
+            tracking_code: trackingCode,
+            purchase_price: sub.purchase_price,
+            estimated_earning: sub.estimated_earning,
+            is_admin_approved: Boolean(sub.is_admin_approved),
+          },
+          req, false
+        ).catch(() => null);
+        if (tgRes?.sent_messages?.length) {
+          await trackEntityTelegramMessages('submissions', sub.id, tgRes.sent_messages);
+        }
+      }
+      return json(res, 200, { message: 'Đã lưu mã vận đơn và gửi thông báo tới quản trị', submission: sub });
     }
 
     const mDlv = routePath.match(/^\/submissions\/(\d+)\/confirm-delivery$/);
@@ -695,11 +725,14 @@ export default async function handler(req, res) {
         return s;
       });
       if (tgState) {
-        await dispatchTelegramEvent(
+        const tgRes = await dispatchTelegramEvent(
           tgState, 'delivery_confirmed',
           { username: user.username, submission_id: id, order_code: sub.order_code, delivery_date: deliveryDate, shipper_name: shipperName, estimated_earning: sub.estimated_earning },
           req, false
-        ).catch(() => {});
+        ).catch(() => null);
+        if (tgRes?.sent_messages?.length) {
+          await trackEntityTelegramMessages('submissions', sub.id, tgRes.sent_messages);
+        }
       }
       return json(res, 200, { message: 'Đã gửi xác nhận giao hàng', submission: sub });
     }
@@ -712,6 +745,7 @@ export default async function handler(req, res) {
       const savedUrls = [];
       for (const du of imgs.slice(0, 10)) savedUrls.push(await saveMediaDataUrl(du));
 
+      let tgState = null;
       const created = await mutateState((st) => {
         const old = st.submissions.find((x) => x.id === id && x.user_id === user.id && !x.is_deleted);
         if (!old || old.status !== 'rejected' || !old.can_resubmit || old.resubmitted_submission_id) {
@@ -727,6 +761,7 @@ export default async function handler(req, res) {
           order_code: String(d.order_code || old.order_code).trim(),
           user_note: String(d.user_note || '').trim(),
           proof_images: savedUrls.length > 0 ? savedUrls : old.proof_images,
+          tg_admin_messages: [],
           status: 'pending', is_admin_approved: false, admin_note: '', admin_reviewed_at: null,
           can_resubmit: false, parent_submission_id: old.id, resubmitted_submission_id: null, created_at: nowIso(),
         };
@@ -734,8 +769,23 @@ export default async function handler(req, res) {
         old.can_resubmit = false;
         st.submissions.push(newSub);
         emitRealtime(st, { type: 'admin_refresh', scope: 'admin', payload: { entity: 'submissions', id: newSub.id } });
+        tgState = st;
         return newSub;
       });
+      if (tgState && created) {
+        const tgRes = await dispatchTelegramEvent(
+          tgState, 'new_submission',
+          {
+            submission_id: created.id, username: user.username, task_title: created.task_title_snapshot,
+            order_code: created.order_code, purchase_price: created.purchase_price,
+            target_price: created.target_price_snapshot, estimated_earning: created.estimated_earning,
+          },
+          req, false
+        ).catch(() => null);
+        if (tgRes?.sent_messages?.length) {
+          await trackEntityTelegramMessages('submissions', created.id, tgRes.sent_messages);
+        }
+      }
       return json(res, 201, { message: 'Đã nộp lại đơn hàng', submission: created });
     }
 
@@ -808,7 +858,7 @@ export default async function handler(req, res) {
         return item;
       });
       if (tgState) {
-        await dispatchTelegramEvent(
+        const tgRes = await dispatchTelegramEvent(
           tgState, 'new_withdrawal',
           {
             request_id: created.id, username: user.username, amount: created.net_amount,
@@ -817,7 +867,10 @@ export default async function handler(req, res) {
             bank_account_holder_name: created.bank_account_holder_name, bank_branch: created.bank_branch,
           },
           req, false
-        ).catch(() => {});
+        ).catch(() => null);
+        if (tgRes?.sent_messages?.length) {
+          await trackEntityTelegramMessages('withdrawal_requests', created.id, tgRes.sent_messages);
+        }
       }
       return json(res, 201, { message: 'Đã tạo lệnh rút tiền', request: created });
     }

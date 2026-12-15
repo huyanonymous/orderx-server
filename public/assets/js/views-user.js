@@ -19,6 +19,26 @@ const STAGE_MAP = {
   completed: ['Hoàn thành', 'badge-ok'],
 };
 
+function getCleanAddress(task) {
+  const raw = String(task?.address_detail || task?.address_name || '').trim();
+  if (!raw) return 'Liên hệ hỗ trợ để nhận địa chỉ kho';
+  return raw
+    .replace(/^(?:k[íýi]\s*hi[ệe]u|m[ãa]\s*kho|kh)\s*[^,\-–:\n]{0,40}\s*[-–:,]\s*/i, '')
+    .trim() || raw;
+}
+
+function getTaskQuantity(task) {
+  const items = Array.isArray(task?.order_items) ? task.order_items : [];
+  if (items.length > 0) {
+    const sum = items.reduce((acc, it) => acc + Math.max(1, Number(it.quantity || 1)), 0);
+    if (sum > 0) return sum;
+  }
+  const title = String(task?.title || '');
+  const m = title.match(/(?:^|\b)(?:x|sl|combo)\s*(\d{1,3})\b/i)
+    || title.match(/^\s*(\d{1,3})\s*(?:lon|h[ộo]p|th[ùu]ng|chai|t[úu]i|g[óo]i|b[ộo]|c[áa]i|sp)\b/i);
+  return m ? Math.max(1, Number(m[1])) : 1;
+}
+
 // ==================== 1. TASKS (INSTANT CACHE — ZERO RE-SYNC ON TAB SWITCH!) ====================
 export async function renderTasks(root) {
   const html = `
@@ -35,7 +55,7 @@ export async function renderTasks(root) {
     </div>
 
     <div class="toolbar">
-      <div style="flex:1;min-width:210px"><input id="t-search" class="input" placeholder="Tìm sản phẩm, tên kho, kí hiệu..." style="min-height:38px"></div>
+      <div style="flex:1;min-width:210px"><input id="t-search" class="input" placeholder="Tìm sản phẩm, địa chỉ kho..." style="min-height:38px"></div>
       <div class="pill-group" id="t-plat-pills">
         <button type="button" class="pill-btn active" data-p="all">Tất cả sàn</button>
         <button type="button" class="pill-btn" data-p="tiktok">${ICONS.tiktok(14)}<span>TikTok</span></button>
@@ -101,7 +121,8 @@ export async function renderTasks(root) {
       const max = t.max_submissions;
       const pct = max && rem != null ? Math.min(100, Math.max(4, Math.round((rem / max) * 100))) : 100;
       const isLow = rem != null && rem <= 5;
-      const addr = [t.group_name, t.address_name].filter(Boolean).join(' — ') || t.address_detail || 'Kho OrderX';
+      const qty = getTaskQuantity(t);
+      const addr = getCleanAddress(t);
       const cta = t.is_accepted
         ? `<div style="display:flex;gap:8px;align-items:center">${t.has_submission ? '<span class="badge badge-ok">Đã nộp đơn</span>' : '<span class="badge badge-warn">Chờ nộp bài</span>'}<a href="/tasks/${t.id}" data-link class="btn btn-ok" style="flex:1">Mở & Nộp bằng chứng</a></div>`
         : `<button type="button" class="btn btn-primary" style="width:100%" data-acc="${t.id}">Nhận nhiệm vụ</button>`;
@@ -111,7 +132,8 @@ export async function renderTasks(root) {
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
               ${OX.platformBadge(t.platform)}
-              ${t.is_priority ? '<span class="badge badge-accent">Ưu tiên</span>' : ''}
+              <span class="badge badge-accent mono">SL: x${qty}</span>
+              ${t.is_priority ? '<span class="badge badge-warn">Ưu tiên</span>' : ''}
             </div>
             <span class="badge ${isLow ? 'badge-danger' : 'badge-ok'} mono">${rem == null ? 'Mở tự do' : `Còn ${rem}${max ? '/' + max : ''}`}</span>
           </div>
@@ -199,45 +221,61 @@ export async function renderTaskDetail(root, taskId) {
   const target = Number(task.effective_target_price || 0);
   const bonus = Number(task.bonus || 0);
   const rem = task.remaining_submissions;
-  const addrRaw = [task.address_name, task.address_detail].filter(Boolean).join(' - ') || 'Liên hệ hỗ trợ lấy địa chỉ kho';
+  const totalQty = getTaskQuantity(task);
+  const cleanAddr = getCleanAddress(task);
 
-  const itemsHtml = (task.order_items || []).map((it) => `
-    <div style="padding:12px 14px;border-radius:8px;background:var(--surface-subtle);border:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-      <div style="min-width:0;flex:1">
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-          <span class="badge badge-accent mono">SL x${it.quantity || 1}</span>
-          <a href="${OX.esc(it.product_link)}" target="_blank" rel="noopener noreferrer" style="font-weight:700;color:var(--accent);text-decoration:underline">${OX.esc(it.link_text || 'Link sản phẩm chính hãng')}</a>
+  const itemsHtml = (task.order_items || []).map((it) => {
+    const qty = Math.max(1, Number(it.quantity || 1));
+    return `
+      <div style="padding:14px;border-radius:8px;background:var(--surface-subtle);border:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div style="min-width:0;flex:1">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;flex-wrap:wrap">
+            <span class="item-qty-badge mono">Số lượng: x${qty}</span>
+            <a href="${OX.esc(it.product_link)}" target="_blank" rel="noopener noreferrer" style="font-weight:700;color:var(--accent);text-decoration:underline">${OX.esc(it.link_text || 'Link sản phẩm chính hãng')}</a>
+          </div>
+          <div class="mono text-muted" style="font-size:.75rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${OX.esc(it.product_link)}</div>
         </div>
-        <div class="mono text-muted" style="font-size:.75rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${OX.esc(it.product_link)}</div>
+        <div style="display:flex;gap:6px;flex-shrink:0">
+          <button type="button" class="btn btn-secondary btn-sm" data-copy-link="${OX.esc(it.product_link)}">Sao chép link</button>
+          <a href="${OX.esc(it.product_link)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Mở sản phẩm</a>
+        </div>
       </div>
-      <div style="display:flex;gap:6px">
-        <button type="button" class="btn btn-secondary btn-sm" data-copy-link="${OX.esc(it.product_link)}">Sao chép</button>
-        <a href="${OX.esc(it.product_link)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Mở sản phẩm</a>
-      </div>
-    </div>
-  `).join('') || '<div class="text-muted" style="font-size:.875rem">Xem chi tiết sản phẩm trong phần hướng dẫn đặt đơn.</div>';
+    `;
+  }).join('') || '<div class="text-muted" style="font-size:.875rem">Xem chi tiết sản phẩm trong phần hướng dẫn đặt đơn.</div>';
 
-  const imgsHtml = (task.template_images || []).map((im) => {
+  const validImgs = (task.template_images || []).filter((im) => im && (im.proxy_url || im.url));
+  const imgsHtml = validImgs.map((im, idx) => {
     const src = im.proxy_url || im.url || '';
-    return src ? `<div class="template-img" data-lb="${OX.esc(src)}"><img src="${OX.esc(src)}" alt="Ảnh mẫu đặt hàng" loading="lazy"></div>` : '';
+    const cap = im.caption ? OX.esc(im.caption) : `Ảnh mẫu ${idx + 1}/${validImgs.length}`;
+    return `
+      <div class="template-img" data-lb="${OX.esc(src)}">
+        <img src="${OX.esc(src)}" alt="${cap}" loading="lazy">
+        <div class="template-img-cap">
+          <strong>${cap}</strong>
+          <span class="text-accent" style="font-weight:500">Bấm để phóng to</span>
+        </div>
+      </div>
+    `;
   }).join('');
 
   const html = `
     <div style="margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
       <a href="/tasks" data-link class="btn btn-secondary btn-sm">← Quay lại danh sách</a>
-      <div style="display:flex;align-items:center;gap:8px">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         ${OX.platformBadge(task.platform)}
+        <span class="item-qty-badge mono">Số lượng: x${totalQty}</span>
         <span class="badge ${rem != null && rem <= 5 ? 'badge-danger' : 'badge-ok'} mono">Còn ${rem == null ? 'mở tự do' : `${rem} lượt`}</span>
       </div>
     </div>
 
     <div class="task-detail-grid">
-      <div style="display:flex;flex-direction:column;gap:16px">
+      <div style="display:flex;flex-direction:column;gap:16px;min-width:0">
         <div class="panel">
           <h1 style="font-size:1.375rem;margin-bottom:14px">${OX.esc(task.title)}</h1>
-          <div class="grid-2" style="margin-bottom:14px">
-            <div class="metric-cell"><div class="metric-cell-label">Giá chốt OrderX</div><div class="metric-cell-val mono" style="font-size:1.125rem">${OX.vnd(target)}</div></div>
-            <div class="metric-cell profit"><div class="metric-cell-label">Công dự kiến</div><div class="metric-cell-val mono" style="font-size:1.125rem">${OX.vnd(task.earning_min)} – ${OX.vnd(task.earning_max)}</div></div>
+          <div class="grid-3" style="margin-bottom:14px">
+            <div class="metric-cell"><div class="metric-cell-label">Giá chốt OrderX</div><div class="metric-cell-val mono" style="font-size:1.0625rem">${OX.vnd(target)}</div></div>
+            <div class="metric-cell profit"><div class="metric-cell-label">Công dự kiến</div><div class="metric-cell-val mono" style="font-size:1.0625rem">${OX.vnd(task.earning_min)} – ${OX.vnd(task.earning_max)}</div></div>
+            <div class="metric-cell qty"><div class="metric-cell-label">Số lượng cần đặt</div><div class="metric-cell-val mono" style="font-size:1.0625rem">${totalQty} sản phẩm</div></div>
           </div>
           <div style="padding:10px 12px;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent-border);font-size:.8125rem;margin-bottom:16px">
             <strong>Công thức tính công:</strong> <span class="mono">Giá chốt (${OX.vnd(target)}) − Giá mua${bonus > 0 ? ' + Thưởng (' + OX.vnd(bonus) + ')' : ''}</span>
@@ -247,31 +285,32 @@ export async function renderTaskDetail(root, taskId) {
         </div>
 
         <div class="panel">
-          <div class="panel-head"><h2 class="panel-title">Sản phẩm cần đặt</h2><span class="badge badge-neutral">${(task.order_items || []).length} mục</span></div>
+          <div class="panel-head">
+            <h2 class="panel-title">Sản phẩm cần đặt</h2>
+            <span class="item-qty-badge mono">Tổng SL: ${totalQty} sản phẩm</span>
+          </div>
           <div style="display:flex;flex-direction:column;gap:10px">${itemsHtml}</div>
         </div>
 
         <div class="panel">
           <div class="panel-head">
-            <div><h2 class="panel-title">Địa chỉ kho nhận hàng</h2>${task.group_name ? `<div class="text-muted" style="font-size:.8125rem">Nhóm kho: ${OX.esc(task.group_name)}</div>` : ''}</div>
+            <div><h2 class="panel-title">Địa chỉ nhận hàng</h2><div class="text-muted" style="font-size:.8125rem">Sao chép trực tiếp địa chỉ bên dưới để điền khi đặt đơn</div></div>
           </div>
-          <div style="padding:12px;border-radius:8px;background:var(--surface-subtle);border:1px solid var(--line);margin-bottom:12px">
-            <div class="text-muted" style="font-size:.75rem;margin-bottom:3px">Địa chỉ gốc</div>
-            <div style="font-weight:700;font-size:.875rem">${OX.esc(addrRaw)}</div>
-          </div>
-          <div style="padding:12px;border-radius:8px;background:var(--ok-bg);border:1px solid var(--ok-border)">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">
-              <span style="font-size:.8125rem;font-weight:700;color:var(--ok)">Địa chỉ gợi ý tránh trùng đơn</span>
-              <div style="display:flex;gap:6px">
-                <button type="button" class="btn btn-secondary btn-sm" id="btn-rand-addr">Đổi ngẫu nhiên</button>
-                <button type="button" class="btn btn-ok btn-sm" id="btn-copy-addr">Sao chép địa chỉ</button>
-              </div>
-            </div>
-            <div id="gen-addr-txt" class="mono" style="font-size:.875rem;font-weight:700;color:var(--text)"></div>
+          <div class="addr-copy-box">
+            <div id="copy-addr-txt" class="addr-copy-text">${OX.esc(cleanAddr)}</div>
+            <button type="button" class="btn btn-primary" id="btn-copy-addr">Sao chép địa chỉ</button>
           </div>
         </div>
 
-        ${imgsHtml ? `<div class="panel"><div class="panel-head"><h2 class="panel-title">Ảnh mẫu đặt hàng</h2></div><div class="template-gallery">${imgsHtml}</div></div>` : ''}
+        ${imgsHtml ? `
+          <div class="panel">
+            <div class="panel-head">
+              <div><h2 class="panel-title">Ảnh mẫu đặt hàng (${validImgs.length})</h2><div class="text-muted" style="font-size:.8125rem">Bấm trực tiếp vào ảnh để xem phóng to toàn màn hình</div></div>
+              <span class="item-qty-badge mono">Đặt đúng SL: x${totalQty}</span>
+            </div>
+            <div class="template-gallery ${validImgs.length === 1 ? 'single' : ''}">${imgsHtml}</div>
+          </div>
+        ` : ''}
       </div>
 
       <div id="submit-proof-section" class="panel sticky-panel">
@@ -314,15 +353,7 @@ export async function renderTaskDetail(root, taskId) {
 
   OX.mountAppShell(root, 'tasks', html);
 
-  const genAddr = () => {
-    const h = Math.floor(Math.random() * 240) + 12;
-    const a = Math.floor(Math.random() * 48) + 2;
-    const pref = task.address_name ? `${task.address_name} - ` : '';
-    document.getElementById('gen-addr-txt').textContent = `${pref}Số ${h} Ngõ ${a}, ${task.address_detail || 'Kho OrderX'}`;
-  };
-  genAddr();
-  document.getElementById('btn-rand-addr').addEventListener('click', genAddr);
-  document.getElementById('btn-copy-addr').addEventListener('click', () => OX.copy(document.getElementById('gen-addr-txt').textContent, 'Đã sao chép địa chỉ kho'));
+  document.getElementById('btn-copy-addr').addEventListener('click', () => OX.copy(document.getElementById('copy-addr-txt').textContent.trim(), 'Đã sao chép địa chỉ'));
   document.querySelectorAll('[data-copy-link]').forEach((b) => b.addEventListener('click', () => OX.copy(b.dataset.copyLink, 'Đã sao chép đường dẫn sản phẩm')));
   document.querySelectorAll('[data-lb]').forEach((el) => el.addEventListener('click', () => OX.openLightbox(el.dataset.lb)));
 
