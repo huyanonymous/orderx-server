@@ -1,8 +1,6 @@
 {
   "version": 2,
   "rewrites": [
-    { "source": "/api/cron/sync", "destination": "/api/cron/sync" },
-    { "source": "/api/telegram/webhook", "destination": "/api/telegram/webhook" },
     { "source": "/api/(.*)", "destination": "/api/index?path=$1" },
     { "source": "/((?!api/|assets/|favicon\\.ico).*)", "destination": "/index.html" }
   ],

@@ -43,6 +43,7 @@ import {
   dispatchTelegramEvent,
   fetchBotInfo,
   getPublicOrigin,
+  handleTelegramWebhook,
   registerBotCommands,
   registerBotWebhook,
 } from '../lib/telegram.js';
@@ -206,6 +207,30 @@ export default async function handler(req, res) {
       } catch {
         res.statusCode = 404;
         return res.end('Image error');
+      }
+    }
+
+    // ==================== PUBLIC WEBHOOK & CRON ENDPOINTS (MUST RUN BEFORE AUTH GUARD!) ====================
+    if (routePath === '/telegram/webhook') {
+      if (method !== 'POST') {
+        return json(res, 200, { ok: true, message: 'OrderX Telegram Bot Webhook Ready' });
+      }
+      try {
+        const update = await readJson(req);
+        const result = await handleTelegramWebhook(update, req);
+        return json(res, 200, { ok: true, handled: Boolean(result) });
+      } catch (err) {
+        console.error('[Telegram Webhook Error]', err);
+        return json(res, 200, { ok: false, error: err.message });
+      }
+    }
+
+    if (routePath === '/cron/sync') {
+      try {
+        const result = await syncThoSanSaleNow(req, false, false);
+        return json(res, 200, { ok: result.status === 'ok', ...result });
+      } catch (err) {
+        return json(res, 500, { ok: false, error: err.message });
       }
     }
 
