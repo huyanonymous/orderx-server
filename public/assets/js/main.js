@@ -87,6 +87,7 @@ window.addEventListener('popstate', () => {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     OX.closeModal();
+    OX.closeEntryPopup();
     document.getElementById('ox-lightbox')?.classList.remove('open');
   }
 });
@@ -94,4 +95,5 @@ document.addEventListener('keydown', (e) => {
 (async () => {
   await bootstrapSession();
   await renderRoute(window.location.pathname + window.location.search, false);
+  OX.maybeShowEntryPopup(false);
 })();

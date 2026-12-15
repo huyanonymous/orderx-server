@@ -302,6 +302,7 @@ export function renderLogin(root) {
       OX.toast('Đăng nhập thành công', 'success');
       OX.startRealtime();
       OX.go('/tasks');
+      OX.maybeShowEntryPopup(false);
     } catch (err) {
       OX.toast(err.message, 'error');
       btn.disabled = false;
@@ -372,6 +373,7 @@ export function renderRegister(root) {
       OX.toast('Tạo tài khoản thành công', 'success');
       OX.startRealtime();
       OX.go('/tasks');
+      OX.maybeShowEntryPopup(false);
     } catch (err) {
       OX.toast(err.message, 'error');
       btn.disabled = false;

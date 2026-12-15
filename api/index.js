@@ -65,6 +65,47 @@ function json(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
+function sanitizeSafeUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (s.startsWith('/') && !s.startsWith('//')) return s.slice(0, 500);
+  if (/^https?:\/\/[^\s"'<>]+$/i.test(s)) return s.slice(0, 500);
+  return '';
+}
+
+function sanitizeMediaUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (s.startsWith('/api/media/') || s.startsWith('/assets/')) return s.slice(0, 500);
+  if (/^https?:\/\/[^\s"'<>]+$/i.test(s)) return s.slice(0, 500);
+  return '';
+}
+
+function sanitizeRichHtml(raw) {
+  let html = String(raw || '').slice(0, 24000);
+  html = html.replace(/<\s*(script|iframe|object|embed|style|form|input|button|textarea|select|meta|link|base)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '');
+  html = html.replace(/<\s*(script|iframe|object|embed|style|form|input|button|textarea|select|meta|link|base)[^>]*\/?>/gi, '');
+  html = html.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  html = html.replace(/(href|src)\s*=\s*("|\')\s*(?:javascript|vbscript|data:(?!image\/))[^"']*\2/gi, '$1="#"');
+  html = html.replace(/(href|src)\s*=\s*(?:javascript|vbscript):[^\s>]+/gi, '$1="#"');
+  html = html.replace(/style\s*=\s*("([^"]*)"|'([^']*)')/gi, (_, _q, d1, d2) => {
+    const rawStyle = d1 ?? d2 ?? '';
+    const allowed = [];
+    for (const part of rawStyle.split(';')) {
+      const idx = part.indexOf(':');
+      if (idx === -1) continue;
+      const prop = part.slice(0, idx).trim().toLowerCase();
+      const val = part.slice(idx + 1).trim();
+      if (!val || /url\s*\(|expression|import|javascript/i.test(val)) continue;
+      if (['color', 'background-color', 'font-size', 'font-weight', 'font-style', 'text-decoration', 'text-align'].includes(prop)) {
+        allowed.push(`${prop}:${val.replace(/["'<>]/g, '')}`);
+      }
+    }
+    return allowed.length ? `style="${allowed.join(';')}"` : '';
+  });
+  return html.trim();
+}
+
 async function readJson(req) {
   if (req.body && typeof req.body === 'object') return req.body;
   if (typeof req.body === 'string') {
@@ -1049,7 +1090,29 @@ export default async function handler(req, res) {
           if ('referral_commission_percent' in d) s.referral_commission_percent = Math.max(0, Math.min(50, Number(d.referral_commission_percent || 0)));
           if ('registration_enabled' in d) s.registration_enabled = Boolean(d.registration_enabled);
           if ('announcement_enabled' in d) s.announcement_enabled = Boolean(d.announcement_enabled);
-          if ('announcement_text' in d) s.announcement_text = String(d.announcement_text || '').trim().slice(0, 260);
+          if ('announcement_text' in d) s.announcement_text = String(d.announcement_text || '').trim().slice(0, 320);
+          if ('announcement_link' in d) s.announcement_link = sanitizeSafeUrl(d.announcement_link);
+
+          let popupTouched = false;
+          if ('popup_enabled' in d) { s.popup_enabled = Boolean(d.popup_enabled); popupTouched = true; }
+          if ('popup_title' in d) { s.popup_title = String(d.popup_title || '').trim().slice(0, 180); popupTouched = true; }
+          if ('popup_content_html' in d) { s.popup_content_html = sanitizeRichHtml(d.popup_content_html); popupTouched = true; }
+          if ('popup_image_url' in d) { s.popup_image_url = sanitizeMediaUrl(d.popup_image_url); popupTouched = true; }
+          if ('popup_image_link' in d) { s.popup_image_link = sanitizeSafeUrl(d.popup_image_link); popupTouched = true; }
+          if ('popup_cta_text' in d) { s.popup_cta_text = String(d.popup_cta_text || '').trim().slice(0, 60); popupTouched = true; }
+          if ('popup_cta_link' in d) { s.popup_cta_link = sanitizeSafeUrl(d.popup_cta_link); popupTouched = true; }
+          if ('popup_frequency' in d && ['once_per_session', 'once_per_day', 'every_visit', 'once_per_version'].includes(d.popup_frequency)) {
+            s.popup_frequency = d.popup_frequency;
+            popupTouched = true;
+          }
+          if ('popup_audience' in d && ['all', 'logged_in', 'guest'].includes(d.popup_audience)) {
+            s.popup_audience = d.popup_audience;
+            popupTouched = true;
+          }
+          if (popupTouched && d.bump_popup_version !== false) {
+            s.popup_version = Date.now();
+          }
+
           if ('rank_silver_orders' in d) s.rank_silver_orders = Math.max(1, Number(d.rank_silver_orders || 5));
           if ('rank_silver_days' in d) s.rank_silver_days = Math.max(1, Number(d.rank_silver_days || 5));
           if ('rank_gold_orders' in d) s.rank_gold_orders = Math.max(2, Number(d.rank_gold_orders || 15));
@@ -1382,20 +1445,36 @@ export default async function handler(req, res) {
         return json(res, 201, { message_item: saved });
       }
 
+      if (routePath === '/admin/media/upload' && method === 'POST') {
+        const d = await readJson(req);
+        if (!d.data_url) return json(res, 422, { error: 'Thiếu dữ liệu ảnh hoặc GIF' });
+        const url = await saveMediaDataUrl(d.data_url);
+        return json(res, 201, { url, message: 'Đã tải ảnh/GIF lên thành công' });
+      }
+
       if (routePath === '/admin/notifications/broadcast' && method === 'POST') {
         const d = await readJson(req);
         const title = String(d.title || '').trim();
         const body = String(d.body || '').trim();
+        const rawLink = String(d.link || '').trim();
+        const safeLink = sanitizeSafeUrl(rawLink);
         if (!title || !body) return json(res, 422, { error: 'Nhập tiêu đề và nội dung thông báo' });
+        if (rawLink && !safeLink) return json(res, 422, { error: 'Đường dẫn phải bắt đầu bằng https://, http:// hoặc /' });
         let tgState = null;
         await mutateState((st) => {
           for (const u of st.users.filter((x) => x.is_active !== false)) {
-            addNotification(st, u.id, title, body, 'info', String(d.link || '/tasks'));
+            addNotification(st, u.id, title, body, 'info', safeLink);
           }
           tgState = st;
         });
         if (d.also_telegram_group && tgState) {
-          await dispatchTelegramEvent(tgState, 'test', { target: 'group', message: `${title}\n\n${body}` }, req, false).catch(() => {});
+          await dispatchTelegramEvent(
+            tgState,
+            'test',
+            { target: 'group', message: `${title}\n\n${body}`, link: safeLink },
+            req,
+            false
+          ).catch(() => {});
         }
         return json(res, 200, { message: 'Đã phát thông báo tới toàn bộ thành viên' });
       }

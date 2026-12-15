@@ -15,6 +15,7 @@ const SVG = {
   chat: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`,
   sync: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>`,
   bot: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M22 2L11 13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>`,
+  bell: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`,
   cog: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
   menu: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>`,
   eye: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`,
@@ -104,6 +105,54 @@ const ADM = {
     const root = document.getElementById('ox-modal-root');
     if (root) root.innerHTML = '';
   },
+  sanitizeRichHtml(raw) {
+    let html = String(raw || '');
+    html = html.replace(/<\s*(script|iframe|object|embed|style|form|input|button|textarea|select|meta|link|base)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '');
+    html = html.replace(/<\s*(script|iframe|object|embed|style|form|input|button|textarea|select|meta|link|base)[^>]*\/?>/gi, '');
+    html = html.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+    html = html.replace(/(href|src)\s*=\s*("|\')\s*(?:javascript|vbscript|data:(?!image\/))[^"']*\2/gi, '$1="#"');
+    return html;
+  },
+  async uploadMediaFile(file) {
+    if (!file || !file.type.startsWith('image/')) throw new Error('Vui lòng chọn tệp ảnh (JPG, PNG, WEBP) hoặc GIF động');
+    const isGif = file.type === 'image/gif';
+    const isPng = file.type === 'image/png';
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Không đọc được tệp'));
+      reader.onload = (e) => {
+        const raw = e.target.result;
+        // Preserve animated GIFs verbatim without canvas flattening!
+        if (isGif) {
+          if (file.size > 3_400_000) return reject(new Error('Tệp GIF quá lớn (tối đa 3.2MB)'));
+          return resolve(raw);
+        }
+        const img = new Image();
+        img.onerror = () => reject(new Error('Tệp ảnh không hợp lệ'));
+        img.onload = () => {
+          let { width, height } = img;
+          const maxDim = 1400;
+          if (width > maxDim || height > maxDim) {
+            const ratio = Math.min(maxDim / width, maxDim / height);
+            width = Math.round(width * ratio);
+            height = Math.round(height * ratio);
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+          const out = isPng && file.size < 900_000
+            ? canvas.toDataURL('image/png')
+            : canvas.toDataURL('image/jpeg', 0.84);
+          resolve(out);
+        };
+        img.src = raw;
+      };
+      reader.readAsDataURL(file);
+    });
+    const res = await this.api('/api/admin/media/upload', { method: 'POST', body: { data_url: dataUrl } });
+    return res.url;
+  },
 };
 
 window.ADM = ADM;
@@ -114,7 +163,7 @@ const appRoot = document.getElementById('admin-app');
 function sectionFromPath(pathname) {
   const clean = pathname.replace(/\/+$/, '');
   const seg = clean.replace(/^\/admin\/?/, '');
-  const valid = ['overview', 'submissions', 'withdrawals', 'banks', 'tasks', 'users', 'support', 'sync', 'bot', 'settings'];
+  const valid = ['overview', 'submissions', 'withdrawals', 'banks', 'tasks', 'users', 'support', 'sync', 'bot', 'popup', 'settings'];
   return valid.includes(seg) ? seg : 'overview';
 }
 
@@ -202,6 +251,7 @@ function renderShell() {
           <div class="admin-nav-label">Tích hợp & Cấu hình</div>
           <a href="/admin/sync" data-sec="sync" class="admin-nav-item">${SVG.sync}<span>Đồng bộ & Giá chốt</span></a>
           <a href="/admin/bot" data-sec="bot" class="admin-nav-item">${SVG.bot}<span>Bot Telegram</span></a>
+          <a href="/admin/popup" data-sec="popup" class="admin-nav-item">${SVG.bell}<span>Thông báo & Popup</span></a>
           <a href="/admin/settings" data-sec="settings" class="admin-nav-item">${SVG.cog}<span>Cài đặt hệ thống</span></a>
         </nav>
 
@@ -300,6 +350,7 @@ async function renderActiveSection() {
     support: viewSupport,
     sync: viewSync,
     bot: viewBot,
+    popup: viewPopup,
     settings: viewSettings,
   };
   await (map[ADM.section] || viewOverview)(view);
@@ -318,6 +369,7 @@ async function viewOverview(view) {
       <div><h1>Tổng quan vận hành</h1><p>Hàng chờ cần xử lý, dòng tiền và trạng thái đồng bộ thời gian thực.</p></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" id="ov-bcast" class="btn btn-secondary btn-sm">Phát thông báo toàn sàn</button>
+        <a href="/admin/popup" data-go="popup" class="btn btn-secondary btn-sm">Thiết kế Popup${sys.popup_enabled ? ' (Đang bật)' : ''}</a>
         <a href="/admin/settings" data-go="settings" class="btn btn-soft btn-sm">Chỉnh hạn mức rút (${ADM.vnd(sys.min_withdrawal)})</a>
       </div>
     </div>
@@ -945,7 +997,499 @@ async function viewBot(view) {
   document.getElementById('bt-t3').addEventListener('click', () => testTg('admin_review'));
 }
 
-// 10. SYSTEM BUSINESS SETTINGS (MIN WITHDRAWAL, FEES, REFERRALS, RANKS, ANNOUNCEMENT!)
+// 10. NOTIFICATIONS, LINKABLE ANNOUNCEMENT & RICH ENTRY POPUP STUDIO (/admin/popup)
+async function viewPopup(view) {
+  const r = await ADM.api('/api/admin/settings');
+  const s = r.settings || {};
+
+  const EMOJI_GROUPS = [
+    { label: 'Quà tặng & Sự kiện (Gift)', items: ['🎁', '🎀', '🎉', '🎊', '🧧', '💰', '💵', '💎', '🏆', '🥇', '⭐', '🔥', '✨', '🎯'] },
+    { label: 'Thông báo & Hành động', items: ['📢', '🔔', '📣', '⚡', '🚀', '📌', '👉', '✅', '❗', '💡', '🆕', '⏰', '🔗', '🛒'] },
+    { label: 'Cảm xúc & Giao tiếp', items: ['❤️', '💙', '🧡', '👍', '🙌', '🤝', '😍', '🥳', '😎', '👏', '💯', '👑'] },
+  ];
+
+  const COLORS = ['#0f1c2e', '#1d63dc', '#dc2626', '#0f7a4f', '#d97706', '#7c3aed', '#5d708a'];
+
+  view.innerHTML = `
+    <div class="page-head">
+      <div>
+        <h1>Thông báo & Popup chào mừng</h1>
+        <p>Gắn liên kết cho mọi thông báo và thiết kế Popup sinh động (ảnh, GIF động, kiểu chữ, gắn link chữ, emoji & quà tặng).</p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" id="pp-open-bcast" class="btn btn-secondary btn-sm">Phát thông báo chuông (có link)</button>
+        <button type="button" id="pp-test-modal" class="btn btn-soft btn-sm">Xem thử Popup thật</button>
+      </div>
+    </div>
+
+    <form id="f-ann-top" class="panel" style="margin-bottom:20px">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">Thanh thông báo đầu trang (gắn link khi bấm)</h2>
+          <div class="text-muted" style="font-size:.8125rem">Hiển thị cố định phía trên cùng website — khi thành viên bấm vào sẽ mở ngay liên kết đã gắn.</div>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:.875rem;font-weight:700"><input type="checkbox" id="pt-en" ${s.announcement_enabled ? 'checked' : ''}> Bật thanh thông báo</label>
+      </div>
+      <div class="grid-2">
+        <div class="field" style="margin-bottom:0">
+          <label class="field-label" for="pt-txt">Nội dung thanh thông báo</label>
+          <input id="pt-txt" class="input" value="${ADM.esc(s.announcement_text || '')}" placeholder="VD: 🎁 Thưởng thêm 20K cho đơn hàng đầu tiên hôm nay!">
+        </div>
+        <div class="field" style="margin-bottom:0">
+          <label class="field-label" for="pt-link">Liên kết khi click vào thông báo (tùy chọn)</label>
+          <input id="pt-link" class="input" value="${ADM.esc(s.announcement_link || '')}" placeholder="VD: /tasks, /guide hoặc https://t.me/...">
+        </div>
+      </div>
+      <div style="margin-top:12px;display:flex;justify-content:flex-end">
+        <button type="submit" class="btn btn-primary btn-sm">Lưu thanh thông báo</button>
+      </div>
+    </form>
+
+    <div class="grid-split">
+      <form id="f-popup" class="panel" style="display:flex;flex-direction:column;gap:14px">
+        <div class="panel-head" style="margin-bottom:0">
+          <div>
+            <h2 class="panel-title">Thiết kế Popup khi vào website</h2>
+            <div class="text-muted" style="font-size:.8125rem">Hỗ trợ đầy đủ ảnh/GIF động, kiểu chữ, màu sắc, gắn link vào chữ và Emoji/Gift.</div>
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:.875rem;font-weight:700"><input type="checkbox" id="pp-en" ${s.popup_enabled ? 'checked' : ''}> Bật Popup</label>
+        </div>
+
+        <div class="grid-2">
+          <div class="field" style="margin-bottom:0">
+            <label class="field-label" for="pp-freq">Tần suất hiển thị</label>
+            <select id="pp-freq" class="select">
+              <option value="once_per_session" ${s.popup_frequency === 'once_per_session' ? 'selected' : ''}>1 lần mỗi phiên truy cập</option>
+              <option value="once_per_day" ${s.popup_frequency === 'once_per_day' ? 'selected' : ''}>1 lần mỗi ngày</option>
+              <option value="once_per_version" ${s.popup_frequency === 'once_per_version' ? 'selected' : ''}>Chỉ hiện lại khi cập nhật nội dung mới</option>
+              <option value="every_visit" ${s.popup_frequency === 'every_visit' ? 'selected' : ''}>Luôn hiện mỗi khi vào trang</option>
+            </select>
+          </div>
+          <div class="field" style="margin-bottom:0">
+            <label class="field-label" for="pp-aud">Đối tượng hiển thị</label>
+            <select id="pp-aud" class="select">
+              <option value="all" ${s.popup_audience === 'all' ? 'selected' : ''}>Tất cả (Khách & Thành viên)</option>
+              <option value="logged_in" ${s.popup_audience === 'logged_in' ? 'selected' : ''}>Chỉ thành viên đã đăng nhập</option>
+              <option value="guest" ${s.popup_audience === 'guest' ? 'selected' : ''}>Chỉ khách chưa đăng nhập</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field" style="margin-bottom:0">
+          <label class="field-label" for="pp-title">Tiêu đề Popup</label>
+          <input id="pp-title" class="input" value="${ADM.esc(s.popup_title || '')}" placeholder="VD: 🎁 Chương trình ưu đãi đặc biệt tuần này!">
+          <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px">
+            ${['🎁', '🎉', '📢', '🔥', '💰', '⚡', '🏆', '✨'].map((em) => `<button type="button" class="emoji-btn" style="width:28px;height:28px;font-size:.95rem" data-title-em="${em}" title="Chèn vào tiêu đề">${em}</button>`).join('')}
+          </div>
+        </div>
+
+        <div style="padding:12px;border-radius:8px;background:var(--surface-subtle);border:1px solid var(--line)">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+            <strong style="font-size:.875rem">Ảnh / GIF nổi bật đầu Popup</strong>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <input type="file" id="pp-img-file" accept="image/*,.gif" style="display:none">
+              <button type="button" id="pp-img-up" class="btn btn-secondary btn-sm">Tải Ảnh / GIF từ máy</button>
+              <button type="button" id="pp-img-clr" class="btn btn-ghost btn-sm" style="color:var(--danger)">Xóa ảnh</button>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="field" style="margin-bottom:0">
+              <label class="field-label" for="pp-img">URL Ảnh / GIF động</label>
+              <input id="pp-img" class="input" value="${ADM.esc(s.popup_image_url || '')}" placeholder="Dán link https://... (.png, .jpg, .gif) hoặc tải từ máy">
+            </div>
+            <div class="field" style="margin-bottom:0">
+              <label class="field-label" for="pp-img-link">Liên kết khi bấm vào ảnh (tùy chọn)</label>
+              <input id="pp-img-link" class="input" value="${ADM.esc(s.popup_image_link || '')}" placeholder="VD: /tasks hoặc https://t.me/...">
+            </div>
+          </div>
+        </div>
+
+        <div class="field" style="margin-bottom:0">
+          <div class="field-label">
+            <span>Nội dung Popup (kiểu chữ, màu, gắn link chữ, ảnh/GIF & Emoji/Gift)</span>
+          </div>
+          <div class="rte-wrap">
+            <div class="rte-toolbar" id="pp-tb">
+              <button type="button" class="rte-btn" data-cmd="bold" title="In đậm"><b>B</b></button>
+              <button type="button" class="rte-btn" data-cmd="italic" title="In nghiêng"><i>I</i></button>
+              <button type="button" class="rte-btn" data-cmd="underline" title="Gạch chân"><u>U</u></button>
+              <button type="button" class="rte-btn" data-cmd="strikeThrough" title="Gạch ngang"><s>S</s></button>
+              <span class="rte-sep"></span>
+              <select id="pp-fsize" class="rte-select" title="Cỡ chữ">
+                <option value="">Cỡ chữ</option>
+                <option value="13px">Nhỏ (13px)</option>
+                <option value="15px">Vừa (15px)</option>
+                <option value="18px">Lớn (18px)</option>
+                <option value="22px">Tiêu đề (22px)</option>
+              </select>
+              <span class="rte-sep"></span>
+              ${COLORS.map((c) => `<button type="button" class="rte-color-dot" data-fg="${c}" style="background:${c}" title="Màu chữ ${c}"></button>`).join('')}
+              <input type="color" id="pp-fg-pick" value="#1d63dc" title="Chọn màu chữ tùy ý" style="width:24px;height:24px;border:none;padding:0;background:transparent;cursor:pointer">
+              <button type="button" class="rte-btn" data-bg="#fef08a" title="Tô nền vàng nổi bật" style="background:#fef08a;color:#0f1c2e">A</button>
+              <button type="button" class="rte-btn" data-bg="transparent" title="Bỏ tô nền">A̸</button>
+              <span class="rte-sep"></span>
+              <button type="button" class="rte-btn" data-cmd="justifyLeft" title="Căn trái">Trái</button>
+              <button type="button" class="rte-btn" data-cmd="justifyCenter" title="Căn giữa">Giữa</button>
+              <button type="button" class="rte-btn" data-cmd="justifyRight" title="Căn phải">Phải</button>
+              <button type="button" class="rte-btn" data-cmd="insertUnorderedList" title="Danh sách gạch đầu dòng">• DS</button>
+              <button type="button" class="rte-btn" data-cmd="insertOrderedList" title="Danh sách đánh số">1. DS</button>
+              <span class="rte-sep"></span>
+              <button type="button" class="rte-btn" id="pp-tog-link" title="Gắn link cho đoạn chữ đang bôi đen">🔗 Gắn link chữ</button>
+              <button type="button" class="rte-btn" data-cmd="unlink" title="Gỡ liên kết khỏi chữ">Gỡ link</button>
+              <button type="button" class="rte-btn" id="pp-tog-media" title="Chèn ảnh hoặc GIF vào nội dung">🖼️ Ảnh / GIF</button>
+              <button type="button" class="rte-btn" id="pp-tog-emoji" title="Chèn Emoji & Quà tặng">🎁 Emoji / Gift</button>
+            </div>
+
+            <div class="rte-subbar" id="pp-bar-link">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+                <div style="flex:1;min-width:150px"><label class="field-label" style="font-size:.75rem">Chữ hiển thị</label><input id="pp-lk-txt" class="input" style="min-height:36px;font-size:.875rem" placeholder="VD: Bấm xem ngay"></div>
+                <div style="flex:1.4;min-width:190px"><label class="field-label" style="font-size:.75rem">Đường dẫn (URL hoặc /tasks, /guide)</label><input id="pp-lk-url" class="input" style="min-height:36px;font-size:.875rem" placeholder="https://t.me/... hoặc /tasks"></div>
+                <button type="button" id="pp-lk-apply" class="btn btn-primary btn-sm">Chèn link</button>
+              </div>
+            </div>
+
+            <div class="rte-subbar" id="pp-bar-media">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+                <div style="flex:1.5;min-width:200px"><label class="field-label" style="font-size:.75rem">URL Ảnh / GIF động</label><input id="pp-md-url" class="input" style="min-height:36px;font-size:.875rem" placeholder="https://.../gift.gif"></div>
+                <div style="flex:1;min-width:150px"><label class="field-label" style="font-size:.75rem">Gắn link khi click ảnh (tùy chọn)</label><input id="pp-md-link" class="input" style="min-height:36px;font-size:.875rem" placeholder="/tasks hoặc https://..."></div>
+                <input type="file" id="pp-md-file" accept="image/*,.gif" style="display:none">
+                <button type="button" id="pp-md-up" class="btn btn-secondary btn-sm">Tải từ máy</button>
+                <button type="button" id="pp-md-insert" class="btn btn-primary btn-sm">Chèn ảnh/GIF</button>
+              </div>
+            </div>
+
+            <div class="rte-subbar" id="pp-bar-emoji">
+              ${EMOJI_GROUPS.map((g) => `
+                <div style="margin-bottom:8px">
+                  <div style="font-size:.72rem;font-weight:700;color:var(--muted)">${g.label}</div>
+                  <div class="emoji-grid">${g.items.map((em) => `<button type="button" class="emoji-btn" data-ins-em="${em}">${em}</button>`).join('')}</div>
+                </div>
+              `).join('')}
+            </div>
+
+            <div id="pp-editor" class="rte-editor" contenteditable="true" data-placeholder="Nhập nội dung thông báo... Bôi đen chữ để đổi kiểu, đổi màu hoặc bấm Gắn link chữ.">${ADM.sanitizeRichHtml(s.popup_content_html || '')}</div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field" style="margin-bottom:0">
+            <label class="field-label" for="pp-cta-txt">Nút hành động chính (tùy chọn)</label>
+            <input id="pp-cta-txt" class="input" value="${ADM.esc(s.popup_cta_text || '')}" placeholder="VD: 🎁 Tham gia ngay / Mở kèo hot">
+          </div>
+          <div class="field" style="margin-bottom:0">
+            <label class="field-label" for="pp-cta-link">Liên kết của nút hành động</label>
+            <input id="pp-cta-link" class="input" value="${ADM.esc(s.popup_cta_link || '')}" placeholder="VD: /tasks hoặc https://t.me/...">
+          </div>
+        </div>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:4px">
+          <button type="submit" class="btn btn-primary btn-lg">Lưu & Cập nhật Popup Realtime</button>
+        </div>
+      </form>
+
+      <div class="panel sticky-panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">Xem trước trực tiếp</h2>
+            <div class="text-muted" style="font-size:.8125rem">Hiển thị giống thực tế khi thành viên truy cập website.</div>
+          </div>
+          <span id="pp-pv-badge" class="badge ${s.popup_enabled ? 'badge-ok' : 'badge-neutral'}">${s.popup_enabled ? 'Đang bật' : 'Đang tắt'}</span>
+        </div>
+        <div id="pp-preview" style="border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--surface)"></div>
+      </div>
+    </div>
+  `;
+
+  const editor = document.getElementById('pp-editor');
+  let savedRange = null;
+
+  const saveSelection = () => {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0) {
+      const r0 = sel.getRangeAt(0);
+      if (editor.contains(r0.commonAncestorContainer)) savedRange = r0.cloneRange();
+    }
+  };
+  const restoreSelection = () => {
+    editor.focus();
+    if (!savedRange) return;
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(savedRange);
+  };
+  editor.addEventListener('keyup', saveSelection);
+  editor.addEventListener('mouseup', saveSelection);
+  editor.addEventListener('blur', saveSelection);
+
+  const insertHtmlAtCursor = (htmlStr) => {
+    restoreSelection();
+    document.execCommand('insertHTML', false, htmlStr);
+    saveSelection();
+    renderPreview();
+  };
+
+  const getDraft = () => ({
+    popup_enabled: document.getElementById('pp-en').checked,
+    popup_frequency: document.getElementById('pp-freq').value,
+    popup_audience: document.getElementById('pp-aud').value,
+    popup_title: document.getElementById('pp-title').value.trim(),
+    popup_image_url: document.getElementById('pp-img').value.trim(),
+    popup_image_link: document.getElementById('pp-img-link').value.trim(),
+    popup_content_html: ADM.sanitizeRichHtml(editor.innerHTML),
+    popup_cta_text: document.getElementById('pp-cta-txt').value.trim(),
+    popup_cta_link: document.getElementById('pp-cta-link').value.trim(),
+  });
+
+  const buildPopupCardHtml = (d, isLiveModal = false) => {
+    const imgBlock = d.popup_image_url
+      ? `<div class="entry-popup-media">${
+          d.popup_image_link
+            ? `<a href="${ADM.esc(d.popup_image_link)}" target="_blank" rel="noopener noreferrer"><img src="${ADM.esc(d.popup_image_url)}" alt="Ảnh thông báo"></a>`
+            : `<img src="${ADM.esc(d.popup_image_url)}" alt="Ảnh thông báo">`
+        }</div>`
+      : '';
+    const ctaBlock = d.popup_cta_text && d.popup_cta_link
+      ? `<a href="${ADM.esc(d.popup_cta_link)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">${ADM.esc(d.popup_cta_text)}</a>`
+      : '';
+    return `
+      ${isLiveModal ? `<button type="button" class="entry-popup-close" id="pp-modal-close-x" aria-label="Đóng"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>` : ''}
+      ${imgBlock}
+      <div class="entry-popup-body">
+        ${d.popup_title ? `<h3 class="entry-popup-title">${ADM.esc(d.popup_title)}</h3>` : ''}
+        <div class="entry-popup-content">${d.popup_content_html || '<span class="text-muted">Chưa có nội dung Popup...</span>'}</div>
+      </div>
+      <div class="entry-popup-foot">
+        <label style="display:flex;align-items:center;gap:6px;font-size:.8125rem;color:var(--muted)"><input type="checkbox" disabled> Ẩn trong hôm nay</label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-secondary btn-sm" ${isLiveModal ? 'id="pp-modal-close-btn"' : 'disabled'}>Đóng</button>
+          ${ctaBlock}
+        </div>
+      </div>
+    `;
+  };
+
+  const renderPreview = () => {
+    const d = getDraft();
+    const badge = document.getElementById('pp-pv-badge');
+    if (badge) {
+      badge.className = `badge ${d.popup_enabled ? 'badge-ok' : 'badge-neutral'}`;
+      badge.textContent = d.popup_enabled ? 'Đang bật' : 'Đang tắt';
+    }
+    const pv = document.getElementById('pp-preview');
+    if (pv) pv.innerHTML = buildPopupCardHtml(d, false);
+  };
+  renderPreview();
+
+  ['pp-en', 'pp-title', 'pp-img', 'pp-img-link', 'pp-cta-txt', 'pp-cta-link'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('input', renderPreview);
+    document.getElementById(id)?.addEventListener('change', renderPreview);
+  });
+  editor.addEventListener('input', renderPreview);
+
+  // Quick emoji insert for Title
+  view.querySelectorAll('[data-title-em]').forEach((b) => b.addEventListener('click', () => {
+    const inp = document.getElementById('pp-title');
+    inp.value = (inp.value ? inp.value + ' ' : '') + b.dataset.titleEm;
+    renderPreview();
+  }));
+
+  // Banner image / GIF uploader (preserves animated GIFs!)
+  const ppImgFile = document.getElementById('pp-img-file');
+  document.getElementById('pp-img-up').addEventListener('click', () => ppImgFile.click());
+  ppImgFile.addEventListener('change', async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const btn = document.getElementById('pp-img-up');
+    btn.disabled = true;
+    btn.textContent = 'Đang tải...';
+    try {
+      const url = await ADM.uploadMediaFile(f);
+      document.getElementById('pp-img').value = url;
+      renderPreview();
+      ADM.toast('Đã tải ảnh/GIF lên thành công', 'success');
+    } catch (err) { ADM.toast(err.message, 'error'); }
+    finally { btn.disabled = false; btn.textContent = 'Tải Ảnh / GIF từ máy'; ppImgFile.value = ''; }
+  });
+  document.getElementById('pp-img-clr').addEventListener('click', () => {
+    document.getElementById('pp-img').value = '';
+    renderPreview();
+  });
+
+  // Toolbar commands
+  const closeSubbars = (exceptId = '') => {
+    ['pp-bar-link', 'pp-bar-media', 'pp-bar-emoji'].forEach((id) => {
+      if (id !== exceptId) document.getElementById(id)?.classList.remove('open');
+    });
+  };
+
+  view.querySelectorAll('#pp-tb [data-cmd]').forEach((b) => b.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    restoreSelection();
+    document.execCommand(b.dataset.cmd, false, null);
+    saveSelection();
+    renderPreview();
+  }));
+
+  document.getElementById('pp-fsize').addEventListener('change', (e) => {
+    const sz = e.target.value;
+    if (!sz) return;
+    restoreSelection();
+    const sel = window.getSelection();
+    const txt = sel ? sel.toString() : '';
+    if (txt) {
+      document.execCommand('insertHTML', false, `<span style="font-size:${sz}">${ADM.esc(txt)}</span>`);
+    } else {
+      document.execCommand('insertHTML', false, `<span style="font-size:${sz}">Văn bản cỡ ${sz}</span>`);
+    }
+    e.target.value = '';
+    saveSelection();
+    renderPreview();
+  });
+
+  view.querySelectorAll('#pp-tb [data-fg]').forEach((b) => b.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    restoreSelection();
+    document.execCommand('foreColor', false, b.dataset.fg);
+    saveSelection();
+    renderPreview();
+  }));
+  document.getElementById('pp-fg-pick').addEventListener('input', (e) => {
+    restoreSelection();
+    document.execCommand('foreColor', false, e.target.value);
+    saveSelection();
+    renderPreview();
+  });
+  view.querySelectorAll('#pp-tb [data-bg]').forEach((b) => b.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    restoreSelection();
+    document.execCommand('hiliteColor', false, b.dataset.bg);
+    saveSelection();
+    renderPreview();
+  }));
+
+  // Subbar: Link selected text
+  document.getElementById('pp-tog-link').addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    saveSelection();
+    const bar = document.getElementById('pp-bar-link');
+    const willOpen = !bar.classList.contains('open');
+    closeSubbars('pp-bar-link');
+    bar.classList.toggle('open', willOpen);
+    if (willOpen) {
+      const selTxt = savedRange ? savedRange.toString().trim() : '';
+      document.getElementById('pp-lk-txt').value = selTxt;
+      document.getElementById('pp-lk-url').focus();
+    }
+  });
+  document.getElementById('pp-lk-apply').addEventListener('click', () => {
+    const url = document.getElementById('pp-lk-url').value.trim();
+    const txt = document.getElementById('pp-lk-txt').value.trim() || url;
+    if (!url || (!url.startsWith('/') && !/^https?:\/\//i.test(url))) {
+      return ADM.toast('Nhập liên kết hợp lệ bắt đầu bằng https:// hoặc /', 'error');
+    }
+    const isExt = /^https?:\/\//i.test(url);
+    const aHtml = `<a href="${ADM.esc(url)}"${isExt ? ' target="_blank" rel="noopener noreferrer"' : ''} style="color:#1d63dc;text-decoration:underline;font-weight:600">${ADM.esc(txt)}</a>`;
+    insertHtmlAtCursor(aHtml);
+    document.getElementById('pp-bar-link').classList.remove('open');
+    document.getElementById('pp-lk-url').value = '';
+    document.getElementById('pp-lk-txt').value = '';
+  });
+
+  // Subbar: Insert inline Image / GIF
+  document.getElementById('pp-tog-media').addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    saveSelection();
+    const bar = document.getElementById('pp-bar-media');
+    const willOpen = !bar.classList.contains('open');
+    closeSubbars('pp-bar-media');
+    bar.classList.toggle('open', willOpen);
+  });
+  const mdFile = document.getElementById('pp-md-file');
+  document.getElementById('pp-md-up').addEventListener('click', () => mdFile.click());
+  mdFile.addEventListener('change', async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const btn = document.getElementById('pp-md-up');
+    btn.disabled = true; btn.textContent = 'Đang tải...';
+    try {
+      const url = await ADM.uploadMediaFile(f);
+      document.getElementById('pp-md-url').value = url;
+      ADM.toast('Đã tải ảnh/GIF — bấm "Chèn ảnh/GIF" để thêm vào bài', 'success');
+    } catch (err) { ADM.toast(err.message, 'error'); }
+    finally { btn.disabled = false; btn.textContent = 'Tải từ máy'; mdFile.value = ''; }
+  });
+  document.getElementById('pp-md-insert').addEventListener('click', () => {
+    const src = document.getElementById('pp-md-url').value.trim();
+    const link = document.getElementById('pp-md-link').value.trim();
+    if (!src || (!src.startsWith('/api/media/') && !src.startsWith('/assets/') && !/^https?:\/\//i.test(src))) {
+      return ADM.toast('Nhập URL ảnh/GIF hợp lệ hoặc tải ảnh từ máy', 'error');
+    }
+    const imgTag = `<img src="${ADM.esc(src)}" alt="Ảnh minh họa">`;
+    const htmlStr = link && (link.startsWith('/') || /^https?:\/\//i.test(link))
+      ? `<a href="${ADM.esc(link)}"${/^https?:\/\//i.test(link) ? ' target="_blank" rel="noopener noreferrer"' : ''}>${imgTag}</a>`
+      : imgTag;
+    insertHtmlAtCursor(htmlStr);
+    document.getElementById('pp-bar-media').classList.remove('open');
+    document.getElementById('pp-md-url').value = '';
+    document.getElementById('pp-md-link').value = '';
+  });
+
+  // Subbar: Emoji & Gift picker
+  document.getElementById('pp-tog-emoji').addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    saveSelection();
+    const bar = document.getElementById('pp-bar-emoji');
+    const willOpen = !bar.classList.contains('open');
+    closeSubbars('pp-bar-emoji');
+    bar.classList.toggle('open', willOpen);
+  });
+  view.querySelectorAll('[data-ins-em]').forEach((b) => b.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    insertHtmlAtCursor(b.dataset.insEm);
+  }));
+
+  // Save Top Announcement Bar
+  document.getElementById('f-ann-top').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await ADM.api('/api/admin/settings', {
+        method: 'POST',
+        body: {
+          announcement_enabled: document.getElementById('pt-en').checked,
+          announcement_text: document.getElementById('pt-txt').value.trim(),
+          announcement_link: document.getElementById('pt-link').value.trim(),
+          bump_popup_version: false,
+        },
+      });
+      ADM.toast(res.message, 'success');
+    } catch (err) { ADM.toast(err.message, 'error'); }
+  });
+
+  // Save Popup Settings Realtime
+  document.getElementById('f-popup').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await ADM.api('/api/admin/settings', { method: 'POST', body: getDraft() });
+      ADM.toast('Đã lưu Popup và cập nhật tức thì tới toàn website', 'success');
+      if (res.settings) renderPreview();
+    } catch (err) { ADM.toast(err.message, 'error'); }
+  });
+
+  // Real Full-Screen Preview Button
+  document.getElementById('pp-test-modal').addEventListener('click', () => {
+    const d = getDraft();
+    const root = document.getElementById('ox-modal-root');
+    root.innerHTML = `<div class="entry-popup-backdrop" id="pp-live-bd"><div class="entry-popup-card">${buildPopupCardHtml(d, true)}</div></div>`;
+    const close = () => { root.innerHTML = ''; };
+    document.getElementById('pp-modal-close-x')?.addEventListener('click', close);
+    document.getElementById('pp-modal-close-btn')?.addEventListener('click', close);
+    document.getElementById('pp-live-bd')?.addEventListener('click', (ev) => { if (ev.target.id === 'pp-live-bd') close(); });
+  });
+
+  document.getElementById('pp-open-bcast').addEventListener('click', openBroadcastModal);
+}
+
+// 11. SYSTEM BUSINESS SETTINGS (MIN WITHDRAWAL, FEES, REFERRALS, RANKS, ANNOUNCEMENT!)
 async function viewSettings(view) {
   const r = await ADM.api('/api/admin/settings');
   const s = r.settings || {};
@@ -979,9 +1523,13 @@ async function viewSettings(view) {
           </div>
           <div class="field"><label class="field-label" for="cs-name">Tên hiển thị hệ thống</label><input id="cs-name" class="input" value="${ADM.esc(s.site_name)}"></div>
           <div class="field"><label class="field-label" for="cs-ann">Nội dung thanh thông báo toàn trang (tùy chọn)</label><input id="cs-ann" class="input" value="${ADM.esc(s.announcement_text)}" placeholder="VD: Lịch đối soát hôm nay chốt lúc 20:00..."></div>
-          <div style="display:flex;gap:18px;flex-wrap:wrap;font-size:.875rem">
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="cs-annen" ${s.announcement_enabled ? 'checked' : ''}> Hiện thanh thông báo</label>
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="cs-regen" ${s.registration_enabled ? 'checked' : ''}> Mở đăng ký thành viên mới</label>
+          <div class="field"><label class="field-label" for="cs-annlink">Liên kết khi bấm vào thanh thông báo (tùy chọn)</label><input id="cs-annlink" class="input" value="${ADM.esc(s.announcement_link || '')}" placeholder="VD: /tasks, /guide hoặc https://t.me/..."></div>
+          <div style="display:flex;gap:18px;flex-wrap:wrap;font-size:.875rem;align-items:center;justify-content:space-between">
+            <div style="display:flex;gap:16px;flex-wrap:wrap">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="cs-annen" ${s.announcement_enabled ? 'checked' : ''}> Hiện thanh thông báo</label>
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="cs-regen" ${s.registration_enabled ? 'checked' : ''}> Mở đăng ký mới</label>
+            </div>
+            <a href="/admin/popup" id="cs-go-popup" class="btn btn-soft btn-sm">Mở trình tạo Popup →</a>
           </div>
         </div>
       </div>
@@ -1017,6 +1565,11 @@ async function viewSettings(view) {
     </form>
   `;
 
+  document.getElementById('cs-go-popup')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    goSection('popup', true);
+  });
+
   document.getElementById('f-sys').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -1033,6 +1586,7 @@ async function viewSettings(view) {
           referral_activation_bonus: Number(document.getElementById('cs-rb').value),
           referral_commission_percent: Number(document.getElementById('cs-rc').value),
           announcement_text: document.getElementById('cs-ann').value.trim(),
+          announcement_link: document.getElementById('cs-annlink').value.trim(),
           announcement_enabled: document.getElementById('cs-annen').checked,
           registration_enabled: document.getElementById('cs-regen').checked,
           rank_silver_orders: Number(document.getElementById('cs-so').value),
@@ -1072,11 +1626,16 @@ function openCreateTaskModal() {
 }
 
 function openBroadcastModal() {
-  ADM.showModal('Phát thông báo toàn sàn', `
+  ADM.showModal('Phát thông báo toàn sàn (có gắn link)', `
     <form id="mf-bc">
-      <div class="field"><label class="field-label">Tiêu đề</label><input class="input" name="title" required></div>
-      <div class="field"><label class="field-label">Nội dung thông báo</label><textarea class="textarea" name="body" required></textarea></div>
-      <label style="display:flex;align-items:center;gap:8px;font-size:.875rem;margin-bottom:16px;cursor:pointer"><input type="checkbox" id="bc-tg" checked> Đồng thời gửi lên Group Telegram</label>
+      <div class="field"><label class="field-label" for="bc-t">Tiêu đề *</label><input id="bc-t" class="input" name="title" required placeholder="VD: 🎁 Kèo mới công cao vừa mở!"></div>
+      <div class="field"><label class="field-label" for="bc-b">Nội dung thông báo *</label><textarea id="bc-b" class="textarea" name="body" required placeholder="Nhập nội dung thông báo gửi tới toàn bộ thành viên..."></textarea></div>
+      <div class="field">
+        <label class="field-label" for="bc-l">Liên kết khi click vào thông báo (tùy chọn)</label>
+        <input id="bc-l" class="input" name="link" placeholder="VD: /tasks, /guide hoặc https://t.me/...">
+        <div class="field-hint">Hỗ trợ đường dẫn nội bộ (<code>/tasks</code>, <code>/withdrawals</code>) hoặc liên kết ngoài (<code>https://...</code>).</div>
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:.875rem;margin-bottom:16px;cursor:pointer"><input type="checkbox" id="bc-tg" checked> Đồng thời gửi lên Group Telegram (kèm nút mở liên kết)</label>
       <div style="display:flex;justify-content:flex-end;gap:8px"><button type="button" class="btn btn-secondary" onclick="ADM.closeModal()">Hủy</button><button type="submit" class="btn btn-primary">Gửi thông báo</button></div>
     </form>
   `);

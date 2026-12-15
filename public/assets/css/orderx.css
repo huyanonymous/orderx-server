@@ -633,13 +633,36 @@ button, input, select, textarea { font: inherit; color: inherit; }
    Authenticated User App Shell (Clean, Instant Tab Switches)
    ========================================================================== */
 .announcement-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
   background: var(--accent-soft);
   border-bottom: 1px solid var(--accent-border);
   color: #164498;
-  padding: 8px var(--sp-6);
+  padding: 9px var(--sp-6);
   font-size: var(--text-sm);
   text-align: center;
   font-weight: 500;
+}
+a.announcement-bar {
+  cursor: pointer;
+  transition: background-color 150ms ease-out;
+}
+a.announcement-bar:hover {
+  background: #dceaff;
+}
+.announcement-link-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 8px;
+  border-radius: var(--radius-control);
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 700;
 }
 
 .app-shell { display: flex; min-height: 100dvh; }
@@ -1228,6 +1251,196 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .notif-row { padding: 12px 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .notif-row:hover { background: var(--surface-subtle); }
 .notif-row.unread { background: var(--accent-soft); }
+.notif-link-cue {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--accent);
+}
+.toast-item.clickable { cursor: pointer; }
+.toast-item.clickable:hover { filter: brightness(1.08); }
+
+/* ==========================================================================
+   Rich Text Editor (Admin Popup Builder) & Entry Popup Modal
+   ========================================================================== */
+.rte-wrap {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  overflow: hidden;
+}
+.rte-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 8px;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--line);
+}
+.rte-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.rte-btn:hover { border-color: var(--accent-border); color: var(--accent); background: var(--accent-soft); }
+.rte-sep { width: 1px; height: 20px; background: var(--line-strong); margin: 0 3px; }
+.rte-select {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.78rem;
+}
+.rte-color-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(15, 28, 46, 0.2);
+  cursor: pointer;
+  padding: 0;
+}
+.rte-subbar {
+  display: none;
+  padding: 10px;
+  background: #f9fbff;
+  border-bottom: 1px solid var(--line);
+}
+.rte-subbar.open { display: block; }
+.rte-editor {
+  min-height: 190px;
+  max-height: 380px;
+  overflow-y: auto;
+  padding: 14px;
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  color: var(--text);
+  outline: none;
+}
+.rte-editor:empty::before {
+  content: attr(data-placeholder);
+  color: var(--muted);
+  pointer-events: none;
+}
+.rte-editor a, .entry-popup-content a { color: var(--accent); text-decoration: underline; font-weight: 600; }
+.rte-editor img, .entry-popup-content img { max-width: 100%; height: auto; border-radius: 8px; margin: 8px 0; display: block; }
+.rte-editor ul, .rte-editor ol, .entry-popup-content ul, .entry-popup-content ol { padding-left: 20px; margin: 6px 0; }
+.rte-editor p, .entry-popup-content p { margin: 0 0 8px; }
+.rte-editor p:last-child, .entry-popup-content p:last-child { margin-bottom: 0; }
+
+.emoji-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.emoji-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: var(--surface);
+  font-size: 1.125rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.emoji-btn:hover { background: var(--accent-soft); border-color: var(--accent-border); }
+
+.entry-popup-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 115;
+  background: rgba(15, 28, 46, 0.58);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-4);
+}
+.entry-popup-card {
+  position: relative;
+  width: 100%;
+  max-width: 540px;
+  max-height: 90dvh;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-box);
+  box-shadow: var(--shadow-float);
+}
+.entry-popup-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.entry-popup-close:hover { background: var(--surface-subtle); border-color: var(--accent-border); }
+.entry-popup-media {
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
+}
+.entry-popup-media img {
+  width: 100%;
+  max-height: 310px;
+  object-fit: contain;
+  display: block;
+  margin: 0 auto;
+}
+.entry-popup-body {
+  padding: var(--sp-5) var(--sp-6);
+}
+.entry-popup-title {
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text);
+  margin: 0 0 12px;
+  padding-right: 30px;
+}
+.entry-popup-content {
+  font-size: 0.9375rem;
+  line-height: 1.65;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+.entry-popup-foot {
+  padding: 14px var(--sp-6);
+  border-top: 1px solid var(--line);
+  background: var(--surface-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
 
 .modal-backdrop {
   position: fixed;

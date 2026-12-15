@@ -28,7 +28,19 @@ export const OX = {
     registration_enabled: true,
     announcement_enabled: false,
     announcement_text: '',
+    announcement_link: '',
+    popup_enabled: false,
+    popup_title: '',
+    popup_content_html: '',
+    popup_image_url: '',
+    popup_image_link: '',
+    popup_cta_text: '',
+    popup_cta_link: '',
+    popup_frequency: 'once_per_session',
+    popup_audience: 'all',
+    popup_version: 1,
   },
+  popupShownInPage: false,
   banks: [],
   ranks: {},
   // Client-side instant cache (0ms tab switching — updated live by WS/SSE push!)
@@ -65,18 +77,44 @@ export const OX = {
     return `<span class="platform-pill">${fn(15)}<span>${this.esc(this.platformLabel(k))}</span></span>`;
   },
 
-  toast(msg, type = 'info') {
+  toast(msg, type = 'info', link = '') {
     const stack = document.getElementById('ox-toast-stack');
     if (!stack) return;
     const el = document.createElement('div');
-    el.className = `toast-item ${type}`;
-    el.textContent = msg;
+    el.className = `toast-item ${type}${link ? ' clickable' : ''}`;
+    el.textContent = link ? `${msg}  →` : msg;
+    if (link) {
+      el.title = 'Bấm để mở liên kết';
+      el.addEventListener('click', () => {
+        el.remove();
+        this.openLink(link);
+      });
+    }
     stack.appendChild(el);
     setTimeout(() => {
       el.style.opacity = '0';
       el.style.transition = 'opacity 180ms ease-out';
       setTimeout(() => el.remove(), 200);
-    }, 3400);
+    }, link ? 5200 : 3400);
+  },
+
+  openLink(rawUrl) {
+    const url = String(rawUrl || '').trim();
+    if (!url) return;
+    if (/^https?:\/\//i.test(url)) {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } else if (url.startsWith('/') && !url.startsWith('//')) {
+      this.go(url);
+    }
+  },
+
+  sanitizeRichHtml(raw) {
+    let html = String(raw || '');
+    html = html.replace(/<\s*(script|iframe|object|embed|style|form|input|button|textarea|select|meta|link|base)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '');
+    html = html.replace(/<\s*(script|iframe|object|embed|style|form|input|button|textarea|select|meta|link|base)[^>]*\/?>/gi, '');
+    html = html.replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+    html = html.replace(/(href|src)\s*=\s*("|\')\s*(?:javascript|vbscript|data:(?!image\/))[^"']*\2/gi, '$1="#"');
+    return html;
   },
 
   async api(url, opts = {}) {
@@ -187,11 +225,23 @@ export const OX = {
     else window.location.href = path;
   },
 
+  renderAnnouncementMarkup() {
+    const s = this.settings || {};
+    if (!s.announcement_enabled || !s.announcement_text) return '';
+    const link = String(s.announcement_link || '').trim();
+    if (link && /^https?:\/\//i.test(link)) {
+      return `<a href="${this.esc(link)}" target="_blank" rel="noopener noreferrer" class="announcement-bar"><span>${this.esc(s.announcement_text)}</span><span class="announcement-link-tag">Mở liên kết ↗</span></a>`;
+    }
+    if (link && link.startsWith('/') && !link.startsWith('//')) {
+      return `<a href="${this.esc(link)}" data-link class="announcement-bar"><span>${this.esc(s.announcement_text)}</span><span class="announcement-link-tag">Xem ngay →</span></a>`;
+    }
+    return `<div class="announcement-bar">${this.esc(s.announcement_text)}</div>`;
+  },
+
   renderGuestShell(innerHtml) {
     this.shellMounted = false;
     const u = this.user;
-    const ann = this.settings?.announcement_enabled && this.settings?.announcement_text
-      ? `<div class="announcement-bar">${this.esc(this.settings.announcement_text)}</div>` : '';
+    const ann = this.renderAnnouncementMarkup();
     return `
       ${ann}
       <header class="guest-header">
@@ -367,12 +417,125 @@ export const OX = {
 
   refreshAnnouncement() {
     const slot = document.getElementById('ox-ann-slot');
-    if (!slot) return;
-    if (this.settings?.announcement_enabled && this.settings?.announcement_text) {
-      slot.innerHTML = `<div class="announcement-bar">${this.esc(this.settings.announcement_text)}</div>`;
-    } else {
-      slot.innerHTML = '';
-    }
+    if (slot) slot.innerHTML = this.renderAnnouncementMarkup();
+  },
+
+  closeEntryPopup() {
+    const root = document.getElementById('ox-popup-root');
+    if (root) root.innerHTML = '';
+  },
+
+  maybeShowEntryPopup(fromLivePush = false) {
+    const s = this.settings || {};
+    if (!s.popup_enabled) return;
+    if (!s.popup_title && !s.popup_content_html && !s.popup_image_url) return;
+
+    const aud = s.popup_audience || 'all';
+    if (aud === 'logged_in' && !this.user) return;
+    if (aud === 'guest' && this.user) return;
+
+    const ver = String(s.popup_version || 1);
+    const freq = s.popup_frequency || 'once_per_session';
+    const today = new Date().toISOString().slice(0, 10);
+
+    try {
+      if (localStorage.getItem(`ox_popup_hide_day_${ver}`) === today) return;
+      if (!fromLivePush) {
+        if (freq === 'once_per_session' && sessionStorage.getItem(`ox_popup_sess_${ver}`) === '1') return;
+        if (freq === 'once_per_day' && localStorage.getItem(`ox_popup_day_${ver}`) === today) return;
+        if (freq === 'once_per_version' && localStorage.getItem(`ox_popup_ver_${ver}`) === '1') return;
+        if (freq === 'every_visit' && this.popupShownInPage) return;
+      }
+    } catch {}
+
+    const root = document.getElementById('ox-popup-root');
+    if (!root) return;
+
+    this.popupShownInPage = true;
+    try {
+      sessionStorage.setItem(`ox_popup_sess_${ver}`, '1');
+      if (freq === 'once_per_day') localStorage.setItem(`ox_popup_day_${ver}`, today);
+      if (freq === 'once_per_version') localStorage.setItem(`ox_popup_ver_${ver}`, '1');
+    } catch {}
+
+    const imgUrl = String(s.popup_image_url || '').trim();
+    const imgLink = String(s.popup_image_link || '').trim();
+    const imgBlock = imgUrl
+      ? `<div class="entry-popup-media">${
+          imgLink
+            ? `<a href="${this.esc(imgLink)}" class="ox-pp-link" data-pplink="${this.esc(imgLink)}"><img src="${this.esc(imgUrl)}" alt="Thông báo OrderX"></a>`
+            : `<img src="${this.esc(imgUrl)}" alt="Thông báo OrderX">`
+        }</div>`
+      : '';
+
+    const ctaText = String(s.popup_cta_text || '').trim();
+    const ctaLink = String(s.popup_cta_link || '').trim();
+    const ctaBtn = ctaText && ctaLink
+      ? `<a href="${this.esc(ctaLink)}" class="btn btn-primary btn-sm ox-pp-link" data-pplink="${this.esc(ctaLink)}">${this.esc(ctaText)}</a>`
+      : '';
+
+    root.innerHTML = `
+      <div class="entry-popup-backdrop" id="ox-pp-bd" role="dialog" aria-modal="true" aria-label="${this.esc(s.popup_title || 'Thông báo từ OrderX')}">
+        <div class="entry-popup-card">
+          <button type="button" class="entry-popup-close" id="ox-pp-x" aria-label="Đóng thông báo">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+          ${imgBlock}
+          <div class="entry-popup-body">
+            ${s.popup_title ? `<h2 class="entry-popup-title">${this.esc(s.popup_title)}</h2>` : ''}
+            ${s.popup_content_html ? `<div class="entry-popup-content" id="ox-pp-content">${this.sanitizeRichHtml(s.popup_content_html)}</div>` : ''}
+          </div>
+          <div class="entry-popup-foot">
+            <label style="display:flex;align-items:center;gap:6px;font-size:.8125rem;color:var(--muted);cursor:pointer">
+              <input type="checkbox" id="ox-pp-hide-today"> Ẩn trong hôm nay
+            </label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn btn-secondary btn-sm" id="ox-pp-close">Đóng</button>
+              ${ctaBtn}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const dismiss = () => {
+      if (document.getElementById('ox-pp-hide-today')?.checked) {
+        try { localStorage.setItem(`ox_popup_hide_day_${ver}`, today); } catch {}
+      }
+      this.closeEntryPopup();
+    };
+    document.getElementById('ox-pp-x')?.addEventListener('click', dismiss);
+    document.getElementById('ox-pp-close')?.addEventListener('click', dismiss);
+    document.getElementById('ox-pp-bd')?.addEventListener('click', (e) => {
+      if (e.target.id === 'ox-pp-bd') dismiss();
+    });
+
+    // Handle CTA & banner image links cleanly (internal SPA or external new tab)
+    root.querySelectorAll('.ox-pp-link').forEach((a) => {
+      a.addEventListener('click', (e) => {
+        const href = a.dataset.pplink || a.getAttribute('href') || '';
+        if (!href) return;
+        e.preventDefault();
+        dismiss();
+        this.openLink(href);
+      });
+    });
+
+    // Handle inline links inside Rich HTML body cleanly too
+    const bodyBox = document.getElementById('ox-pp-content');
+    bodyBox?.querySelectorAll('a[href]').forEach((a) => {
+      const href = a.getAttribute('href') || '';
+      if (/^https?:\/\//i.test(href)) {
+        a.setAttribute('target', '_blank');
+        a.setAttribute('rel', 'noopener noreferrer');
+      } else if (href.startsWith('/') && !href.startsWith('//')) {
+        a.addEventListener('click', (e) => {
+          e.preventDefault();
+          dismiss();
+          this.go(href);
+        });
+      }
+    });
   },
 
   bindPersistentShellEvents() {
@@ -444,19 +607,27 @@ export const OX = {
         list.innerHTML = '<div style="padding:24px;text-align:center;color:var(--muted);font-size:.875rem">Chưa có thông báo nào.</div>';
         return;
       }
-      list.innerHTML = res.items.map((n) => `
-        <div class="notif-row ${n.is_read ? '' : 'unread'}" data-nid="${n.id}" data-nlink="${this.esc(n.link || '')}">
-          <div style="font-weight:700;font-size:.875rem;margin-bottom:2px">${this.esc(n.title)}</div>
-          <div class="text-secondary" style="font-size:.8125rem">${this.esc(n.body)}</div>
-          <div class="text-muted mono" style="font-size:.72rem;margin-top:4px">${this.esc(n.created_at)}</div>
-        </div>
-      `).join('');
+      list.innerHTML = res.items.map((n) => {
+        const lk = String(n.link || '').trim();
+        const isExt = /^https?:\/\//i.test(lk);
+        const linkCue = lk
+          ? `<div class="notif-link-cue">${isExt ? 'Mở liên kết ↗' : 'Xem chi tiết →'}</div>`
+          : '';
+        return `
+          <div class="notif-row ${n.is_read ? '' : 'unread'}" data-nid="${n.id}" data-nlink="${this.esc(lk)}">
+            <div style="font-weight:700;font-size:.875rem;margin-bottom:2px">${this.esc(n.title)}</div>
+            <div class="text-secondary" style="font-size:.8125rem">${this.esc(n.body)}</div>
+            ${linkCue}
+            <div class="text-muted mono" style="font-size:.72rem;margin-top:4px">${this.esc(n.created_at)}</div>
+          </div>
+        `;
+      }).join('');
       list.querySelectorAll('.notif-row').forEach((el) => {
         el.addEventListener('click', async () => {
           await this.api(`/api/notifications/${el.dataset.nid}/read`, { method: 'POST' }).catch(() => {});
           document.getElementById('notif-popover')?.classList.remove('open');
           this.refreshBadgeCounts();
-          if (el.dataset.nlink) this.go(el.dataset.nlink);
+          if (el.dataset.nlink) this.openLink(el.dataset.nlink);
         });
       });
     } catch {}
@@ -496,7 +667,8 @@ export const OX = {
           this.unreadNotif++;
           this.setBadge('notif-unread-badge', this.unreadNotif);
           if (evt.payload?.notification?.title) {
-            this.toast(evt.payload.notification.title, evt.payload.notification.type === 'warning' ? 'warning' : 'success');
+            const n = evt.payload.notification;
+            this.toast(n.title, n.type === 'warning' ? 'warning' : 'success', n.link || '');
           }
         }
         if (evt.type === 'submission_updated') {
@@ -509,8 +681,13 @@ export const OX = {
           this.cache.tasks = null;
         }
         if (evt.type === 'settings_updated' && evt.payload?.settings) {
+          const prevPopVer = Number(this.settings?.popup_version || 0);
           this.settings = { ...this.settings, ...evt.payload.settings };
           this.refreshAnnouncement();
+          const nextPopVer = Number(this.settings?.popup_version || 0);
+          if (this.settings.popup_enabled && nextPopVer && nextPopVer !== prevPopVer) {
+            this.maybeShowEntryPopup(true);
+          }
         }
         if (evt.type === 'chat_message' && window.location.pathname !== '/support') {
           this.unreadSupport++;
