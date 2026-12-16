@@ -211,10 +211,10 @@ function formatTaskForClient(t, accSet = new Set(), subSet = new Set(), isAdmin 
 function getVisibleTasks(state, userId, isAdmin = false) {
   const cfg = state.sync_settings || {};
   const sys = getSystemSettings(state);
-  const hasLive = (state.tasks || []).some((t) => t.external_source === 'thosansale' && t.status === 'active');
   const rows = (state.tasks || []).filter((t) => {
+    if (!t || t.external_source === 'demo') return false;
     if (t.status !== 'active') return false;
-    if (hasLive && cfg.hide_demo_when_live !== false && t.external_source === 'demo') return false;
+    if (t.remaining_submissions != null && Number(t.remaining_submissions) <= 0) return false;
     return true;
   });
   rows.sort((a, b) => (b.is_priority ? 1 : 0) - (a.is_priority ? 1 : 0) || b.id - a.id);
@@ -608,8 +608,8 @@ export default async function handler(req, res) {
     const mTaskDetail = routePath.match(/^\/tasks\/(\d+)$/);
     if (mTaskDetail && method === 'GET') {
       const id = Number(mTaskDetail[1]);
-      const t = (state.tasks || []).find((x) => Number(x.id) === id && x.status !== 'hidden');
-      if (!t) return json(res, 404, { error: 'Nhiệm vụ không tồn tại' });
+      const t = (state.tasks || []).find((x) => Number(x.id) === id && x.external_source !== 'demo' && x.status !== 'hidden');
+      if (!t) return json(res, 404, { error: 'Nhiệm vụ không tồn tại hoặc đã kết thúc' });
       const accSet = new Set((state.task_acceptances || []).filter((a) => a.user_id === user.id).map((a) => Number(a.task_id)));
       const subSet = new Set((state.submissions || []).filter((s) => s.user_id === user.id && !s.is_deleted).map((s) => Number(s.task_id)));
       return json(res, 200, { task: formatTaskForClient(t, accSet, subSet, isAdmin, getSystemSettings(state)) });
@@ -619,7 +619,7 @@ export default async function handler(req, res) {
     if (mTaskAccept && method === 'POST') {
       const id = Number(mTaskAccept[1]);
       await mutateState((st) => {
-        const t = st.tasks.find((x) => Number(x.id) === id && x.status === 'active');
+        const t = st.tasks.find((x) => Number(x.id) === id && x.external_source !== 'demo' && x.status === 'active' && (x.remaining_submissions == null || Number(x.remaining_submissions) > 0));
         if (!t) throw new Error('Nhiệm vụ đã hết slot hoặc không còn khả dụng');
         if (!st.task_acceptances.some((a) => a.user_id === user.id && a.task_id === id)) {
           st.task_acceptances.push({ user_id: user.id, task_id: id, accepted_at: nowIso() });
@@ -679,7 +679,7 @@ export default async function handler(req, res) {
       let tgState = null;
       let tgPayload = null;
       const sub = await mutateState((st) => {
-        const task = st.tasks.find((t) => Number(t.id) === taskId && t.status === 'active');
+        const task = st.tasks.find((t) => Number(t.id) === taskId && t.external_source !== 'demo' && t.status === 'active');
         if (!task) throw new Error('Nhiệm vụ không tồn tại hoặc đã kết thúc');
         if (st.submissions.some((s) => !s.is_deleted && s.status !== 'rejected' && s.order_code.toLowerCase() === orderCode.toLowerCase())) {
           throw new Error('Mã đơn hàng này đã được nộp trên hệ thống');
@@ -1138,8 +1138,8 @@ export default async function handler(req, res) {
           .reduce((a, s) => a + Number(s.admin_profit_snapshot ?? s.platform_fee ?? 0), 0);
         const kpis = {
           total_users: (state.users || []).length,
-          active_tasks: (state.tasks || []).filter((t) => t.status === 'active').length,
-          synced_tasks: (state.tasks || []).filter((t) => t.external_source === 'thosansale' && t.status === 'active').length,
+          active_tasks: (state.tasks || []).filter((t) => t.external_source !== 'demo' && t.status === 'active' && (t.remaining_submissions == null || Number(t.remaining_submissions) > 0)).length,
+          synced_tasks: (state.tasks || []).filter((t) => t.external_source === 'thosansale' && t.status === 'active' && (t.remaining_submissions == null || Number(t.remaining_submissions) > 0)).length,
           pending_submissions: activeSubs.filter((s) => s.status === 'pending' || s.status === 'exported_for_review').length,
           pending_withdrawals: (state.withdrawal_requests || []).filter((w) => w.status === 'pending').length,
           pending_withdrawals_amount: (state.withdrawal_requests || []).filter((w) => w.status === 'pending').reduce((a, x) => a + Number(x.amount || 0), 0),
@@ -1354,7 +1354,10 @@ export default async function handler(req, res) {
       }
 
       if (routePath === '/admin/tasks' && method === 'GET') {
-        const list = [...(state.tasks || [])].sort((a, b) => b.id - a.id).map((t) => formatTaskForClient(t, new Set(), new Set(), true));
+        const list = [...(state.tasks || [])]
+          .filter((t) => t && t.external_source !== 'demo')
+          .sort((a, b) => b.id - a.id)
+          .map((t) => formatTaskForClient(t, new Set(), new Set(), true));
         return json(res, 200, { tasks: list });
       }
 

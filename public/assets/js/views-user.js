@@ -208,13 +208,79 @@ export async function renderTasks(root) {
       return (b.is_priority ? 1 : 0) - (a.is_priority ? 1 : 0) || b.id - a.id;
     });
 
-    document.getElementById('t-cnt').textContent = `${list.length} nhiệm vụ`;
+    const cntEl = document.getElementById('t-cnt');
+    if (cntEl) {
+      if (allTasks.length === 0) {
+        cntEl.textContent = 'Hết nhiệm vụ';
+        cntEl.className = 'badge badge-warn';
+      } else {
+        cntEl.textContent = `${list.length} nhiệm vụ`;
+        cntEl.className = 'badge badge-neutral mono';
+      }
+    }
     document.getElementById('t-acc').textContent = `${allTasks.filter((x) => x.is_accepted).length} đã nhận`;
 
     const grid = document.getElementById('tasks-grid');
     if (!grid) return;
+    if (allTasks.length === 0) {
+      const tgUrl = String(OX.cache.community?.telegram_bot_url || '').trim();
+      const hasTg = /^https?:\/\/t\.me\/.+/i.test(tgUrl);
+      grid.innerHTML = `
+        <div class="empty-tasks-box" role="status" aria-live="polite">
+          <div class="empty-tasks-icon" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
+              <path d="m3.3 7 8.7 5 8.7-5"/>
+              <path d="M12 22V12"/>
+            </svg>
+          </div>
+          <h2 class="empty-tasks-title">Hiện tại đã hết nhiệm vụ</h2>
+          <p class="empty-tasks-desc">Tất cả nhiệm vụ hiện đã hết lượt nhận hoặc tạm đóng. Hệ thống tự động cập nhật realtime ngay khi có đợt nhiệm vụ mới — bạn có thể bấm kiểm tra lại hoặc xem các đơn đã nộp.</p>
+          <div class="empty-tasks-actions">
+            <button type="button" id="btn-empty-ref" class="btn btn-primary btn-sm">Kiểm tra nhiệm vụ mới</button>
+            ${hasTg ? `<a href="${OX.esc(tgUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-soft btn-sm">Nhận báo kèo qua Telegram</a>` : ''}
+            <a href="/history" data-link class="btn btn-secondary btn-sm">Xem lịch sử đơn</a>
+          </div>
+        </div>
+      `;
+      document.getElementById('btn-empty-ref')?.addEventListener('click', (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = 'Đang kiểm tra...';
+        fetchFresh(null, true).finally(() => {
+          if (document.body.contains(btn)) {
+            btn.disabled = false;
+            btn.textContent = 'Kiểm tra nhiệm vụ mới';
+          }
+        });
+      });
+      return;
+    }
+
     if (list.length === 0) {
-      grid.innerHTML = '<div class="panel" style="grid-column:1/-1;text-align:center;color:var(--muted)">Không có nhiệm vụ nào khớp với bộ lọc hiện tại.</div>';
+      grid.innerHTML = `
+        <div class="empty-tasks-box">
+          <div class="empty-tasks-icon" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+            </svg>
+          </div>
+          <h2 class="empty-tasks-title">Không tìm thấy nhiệm vụ khớp bộ lọc</h2>
+          <p class="empty-tasks-desc">Hiện vẫn còn ${allTasks.length} nhiệm vụ đang mở ở các sàn hoặc trạng thái khác.</p>
+          <div class="empty-tasks-actions">
+            <button type="button" id="btn-reset-filter" class="btn btn-secondary btn-sm">Xóa bộ lọc</button>
+          </div>
+        </div>
+      `;
+      document.getElementById('btn-reset-filter')?.addEventListener('click', () => {
+        activePlat = 'all';
+        const sInp = document.getElementById('t-search');
+        const stSel = document.getElementById('t-state');
+        if (sInp) sInp.value = '';
+        if (stSel) stSel.value = 'all';
+        document.querySelectorAll('#t-plat-pills [data-p]').forEach((x) => x.classList.toggle('active', x.dataset.p === 'all'));
+        paint();
+      });
       return;
     }
 
@@ -271,12 +337,17 @@ export async function renderTasks(root) {
     }));
   }
 
-  async function fetchFresh(highlightId = null) {
+  async function fetchFresh(highlightId = null, manual = false) {
     try {
       const res = await OX.api('/api/tasks');
       allTasks = res.tasks || [];
       OX.cache.tasks = allTasks;
+      if (res.community) OX.cache.community = res.community;
       paint(highlightId);
+      if (manual) {
+        if (allTasks.length === 0) OX.toast('Hiện tại vẫn chưa có nhiệm vụ mới', 'info');
+        else OX.toast(`Đã cập nhật ${allTasks.length} nhiệm vụ đang mở`, 'success');
+      }
     } catch (err) { OX.toast(err.message, 'error'); }
   }
 
@@ -306,7 +377,7 @@ export async function renderTasks(root) {
   document.getElementById('t-search').addEventListener('input', () => paint());
   document.getElementById('t-state').addEventListener('change', () => paint());
   document.getElementById('t-sort').addEventListener('change', () => paint());
-  document.getElementById('btn-ref-tasks').addEventListener('click', () => fetchFresh());
+  document.getElementById('btn-ref-tasks').addEventListener('click', () => fetchFresh(null, true));
 }
 
 // ==================== 2. TASK DETAIL & PROOF SUBMISSION ====================

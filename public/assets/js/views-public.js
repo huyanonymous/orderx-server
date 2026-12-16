@@ -28,7 +28,19 @@ export async function renderLanding(root) {
           </div>
         </a>
       `).join('')
-    : '<div style="padding:32px 16px;text-align:center;color:var(--muted);font-size:.875rem">Chưa có kèo đang mở lúc này. Tạo tài khoản để nhận thông báo khi kèo mới mở.</div>';
+    : `
+      <div class="empty-tasks-box compact">
+        <div class="empty-tasks-icon" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
+            <path d="m3.3 7 8.7 5 8.7-5"/>
+            <path d="M12 22V12"/>
+          </svg>
+        </div>
+        <div class="empty-tasks-title" style="font-size:1rem">Hiện tại đã hết nhiệm vụ</div>
+        <p class="empty-tasks-desc" style="font-size:.8125rem">Tất cả kèo hiện đã đủ lượt hoặc tạm đóng. Tạo tài khoản để nhận thông báo sớm nhất ngay khi đợt nhiệm vụ mới mở.</p>
+      </div>
+    `;
 
   const steps = [
     ['Bước 1', 'Tạo tài khoản & liên kết ngân hàng', `Đăng ký tài khoản miễn phí và xác minh số tài khoản trong danh sách ${bankCnt} ngân hàng & ví điện tử tại Việt Nam.`],
@@ -67,7 +79,7 @@ export async function renderLanding(root) {
 
           <div class="desk-preview" aria-label="Bảng kèo đang mở">
             <div class="desk-preview-bar">
-              <span style="display:inline-flex;align-items:center;gap:8px"><span class="live-dot"></span><span>Bảng kèo đang mở (${overview.active_count || 0})</span></span>
+              <span style="display:inline-flex;align-items:center;gap:8px"><span class="live-dot"></span><span>${(overview.active_count || 0) > 0 ? `Bảng kèo đang mở (${overview.active_count})` : 'Bảng kèo đang mở • Hết nhiệm vụ'}</span></span>
               <span class="mono">Công = Giá chốt − Giá mua</span>
             </div>
             <div>${deskRows}</div>

@@ -632,7 +632,7 @@ async function viewTasks(view) {
         ? `<div class="mono text-muted" style="font-size:.73rem;text-decoration:line-through">${ADM.vnd(t.base_target_price)}</div><div class="mono text-ok" style="font-weight:700">${ADM.vnd(t.effective_target_price)} (${d > 0 ? '+' : ''}${ADM.vnd(d)})</div>`
         : `<div class="mono" style="font-weight:700">${ADM.vnd(t.effective_target_price)}</div>`;
       return `<tr><td class="mono">#${t.id}<div class="text-muted" style="font-size:.72rem">${ADM.esc(t.external_source)}</div></td><td><strong>${ADM.esc(t.title)}</strong></td><td><span class="platform-pill">${ADM.esc(ADM.platLabel(t.platform))}</span></td><td class="col-num">${priceHtml}</td><td class="col-num mono">${t.remaining_submissions ?? '∞'}</td><td><span class="badge ${t.status === 'active' ? 'badge-ok' : 'badge-neutral'}">${ADM.esc(t.status)}</span></td><td><div style="display:flex;gap:6px"><button type="button" class="btn btn-secondary btn-sm" data-ts="${t.id}|${t.status === 'active' ? 'hidden' : 'active'}">${t.status === 'active' ? 'Ẩn' : 'Hiện'}</button><button type="button" class="btn btn-soft btn-sm" data-tp="${t.id}|${t.effective_target_price}">Đổi giá</button></div></td></tr>`;
-    }).join('');
+    }).join('') || '<tr><td colspan="7" style="text-align:center;padding:28px;color:var(--muted)">Hiện tại chưa có nhiệm vụ nào — bấm Đồng bộ ngay hoặc Tạo nhiệm vụ mới.</td></tr>';
     document.querySelectorAll('[data-ts]').forEach((b) => b.addEventListener('click', async () => {
       const [id, st] = b.dataset.ts.split('|');
       await ADM.api(`/api/admin/tasks/${id}`, { method: 'POST', body: { status: st } });
@@ -798,7 +798,7 @@ async function viewSync(view) {
             <div class="field" style="margin-bottom:0"><label class="field-label" for="sy-int">Chu kỳ đồng bộ nền (giây)</label><input id="sy-int" class="input mono" type="number" min="10" max="300" value="${s.sync_interval_sec || 15}"></div>
             <div style="display:flex;flex-direction:column;justify-content:center;gap:8px;font-size:.875rem">
               <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="sy-en" ${s.enabled ? 'checked' : ''}> Bật đồng bộ tự động nền</label>
-              <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="sy-hd" ${s.hide_demo_when_live ? 'checked' : ''}> Ẩn kèo mẫu khi có kèo thật</label>
+              <span class="text-muted" style="font-size:.78rem">Khi hết kèo thật, hệ thống tự báo "Hết nhiệm vụ" (không hiện kèo demo).</span>
             </div>
           </div>
         </div>
@@ -873,7 +873,6 @@ async function viewSync(view) {
           refresh_token: document.getElementById('sy-ref')?.value.trim() || '',
           sync_interval_sec: Number(document.getElementById('sy-int').value || 15),
           enabled: document.getElementById('sy-en').checked,
-          hide_demo_when_live: document.getElementById('sy-hd').checked,
           price_markup_mode: document.getElementById('sy-mm').value,
           price_round_unit: Number(document.getElementById('sy-ru').value || 0),
           price_percent: Number(document.getElementById('sy-pct').value || 0),
