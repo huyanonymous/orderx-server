@@ -737,15 +737,15 @@ async function viewUsers(view) {
   paint();
 }
 
-// 7. SUPPORT CHAT (LIVE WS/SSE!)
+// 7. SUPPORT CHAT (LIVE WS/SSE + AUTO TELEGRAM MIRROR!)
 async function viewSupport(view) {
   view.innerHTML = `
-    <div class="page-head"><div><h1>Hỗ trợ trực tuyến</h1><p>Tin nhắn gửi và nhận tức thì qua kết nối realtime.</p></div></div>
+    <div class="page-head"><div><h1>Hỗ trợ trực tuyến</h1><p>Tin nhắn gửi realtime lên website và tự động chuyển tiếp qua Bot Telegram tới đúng tài khoản thành viên đã xác thực.</p></div></div>
     <div class="chat-layout">
       <div id="sp-rooms" class="panel panel-tight" style="padding:0;overflow-y:auto;max-height:520px"></div>
       <div class="chat-box">
         <div id="sp-msgs" class="chat-messages"><div class="text-muted" style="text-align:center;padding:36px">Chọn một hội thoại bên trái để bắt đầu trả lời.</div></div>
-        <form id="sp-form" class="chat-composer"><input id="sp-inp" class="input" placeholder="Nhập nội dung phản hồi..."><button type="submit" class="btn btn-primary">Gửi phản hồi</button></form>
+        <form id="sp-form" class="chat-composer"><input id="sp-inp" class="input" placeholder="Nhập nội dung phản hồi (tự gửi cả Telegram)..."><button type="submit" class="btn btn-primary">Gửi phản hồi</button></form>
       </div>
     </div>
   `;
@@ -760,7 +760,7 @@ async function viewSupport(view) {
     inp.value = '';
     try {
       const r = await ADM.api(`/api/admin/support/rooms/${ADM.activeRoom}/reply`, { method: 'POST', body: { message: msg } });
-      appendSupportBubble(r.message_item);
+      appendSupportBubble({ ...r.message_item, telegram_sent: Boolean(r.telegram_sent) });
       loadSupportRooms();
     } catch (err) { ADM.toast(err.message, 'error'); }
   });
@@ -772,7 +772,13 @@ async function loadSupportRooms() {
   const r = await ADM.api('/api/admin/support/rooms');
   el.innerHTML = (r.rooms || []).map((rm) => `
     <button type="button" data-rm="${rm.id}" style="width:100%;text-align:left;padding:12px 14px;border:none;border-bottom:1px solid var(--line);cursor:pointer;background:${ADM.activeRoom === rm.id ? 'var(--accent-soft)' : 'var(--surface)'}">
-      <div style="display:flex;justify-content:space-between;align-items:center"><strong>@${ADM.esc(rm.username)}</strong>${rm.unread_count ? `<span class="nav-count">${rm.unread_count}</span>` : ''}</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+        <div style="display:flex;align-items:center;gap:6px;min-width:0">
+          <strong>@${ADM.esc(rm.username)}</strong>
+          ${rm.telegram_verified ? '<span class="badge badge-ok" style="padding:1px 6px;font-size:.68rem">TG ✓</span>' : ''}
+        </div>
+        ${rm.unread_count ? `<span class="nav-count">${rm.unread_count}</span>` : ''}
+      </div>
       <div class="text-muted" style="font-size:.78rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px">${ADM.esc(rm.last_message || 'Chưa có tin nhắn')}</div>
     </button>
   `).join('') || '<div class="text-muted" style="padding:20px;text-align:center;font-size:.875rem">Chưa có hội thoại nào.</div>';
@@ -784,7 +790,8 @@ function appendSupportBubble(m) {
   if (!b || !m) return;
   const div = document.createElement('div');
   div.className = `chat-bubble ${m.sender_role === 'admin' ? 'me' : 'other'}`;
-  div.innerHTML = `${m.message ? `<div>${ADM.esc(m.message)}</div>` : ''}${m.attachment_url ? `<img src="${ADM.esc(m.attachment_url)}" alt="Ảnh đính kèm" onclick="ADM.openLightbox('${ADM.esc(m.attachment_url)}')" style="max-width:220px;border-radius:8px;margin-top:6px;cursor:zoom-in">` : ''}<div class="chat-meta">${m.sender_role === 'admin' ? 'Admin' : '@' + ADM.esc(m.sender_username || 'user')} • ${ADM.esc(m.created_at)}</div>`;
+  const tgTag = m.sender_role === 'admin' && m.telegram_sent ? ' • Đã gửi Telegram' : '';
+  div.innerHTML = `${m.message ? `<div>${ADM.esc(m.message)}</div>` : ''}${m.attachment_url ? `<img src="${ADM.esc(m.attachment_url)}" alt="Ảnh đính kèm" onclick="ADM.openLightbox('${ADM.esc(m.attachment_url)}')" style="max-width:220px;border-radius:8px;margin-top:6px;cursor:zoom-in">` : ''}<div class="chat-meta">${m.sender_role === 'admin' ? 'Admin' : '@' + ADM.esc(m.sender_username || 'user')} • ${ADM.esc(m.created_at)}${tgTag}</div>`;
   b.appendChild(div);
   b.scrollTop = b.scrollHeight;
 }
@@ -1057,6 +1064,11 @@ async function viewBot(view) {
               <tr><td class="mono">/minrut VNĐ</td><td>Admin DM</td><td>Đổi hạn mức rút tối thiểu tức thì</td></tr>
               <tr><td class="mono">/keo</td><td>Group / Chung</td><td>Xem kèo đang mở theo từng sàn</td></tr>
               <tr><td class="mono">/tim từ_khóa</td><td>Group / Chung</td><td>Tìm nhanh kèo theo tên sản phẩm</td></tr>
+              <tr><td class="mono">/taikhoan</td><td>User DM</td><td>Xem thông tin tài khoản, hạng & số dư đồng bộ 1-1 từ web</td></tr>
+              <tr><td class="mono">/vi</td><td>User DM</td><td>Xem chi tiết số dư ví & 6 giao dịch thu nhập gần nhất</td></tr>
+              <tr><td class="mono">/don</td><td>User DM</td><td>Xem trạng thái 6 đơn hàng đã nộp gần nhất</td></tr>
+              <tr><td class="mono">/lichsurut</td><td>User DM</td><td>Xem lịch sử các lệnh rút tiền gần nhất</td></tr>
+              <tr><td class="mono">/hotro nội_dung</td><td>User DM</td><td>Nhắn trực tiếp tới khung Hỗ trợ Admin (đồng bộ 2 chiều)</td></tr>
             </tbody>
           </table>
         </div>

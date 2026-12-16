@@ -72,6 +72,7 @@ import {
   registerBotCommands,
   registerBotWebhook,
   sendAdminTelegramMessage,
+  sendSupportReplyToUserTelegram,
   trackEntityTelegramMessages,
 } from '../lib/telegram.js';
 
@@ -1719,6 +1720,8 @@ export default async function handler(req, res) {
             return {
               ...r,
               username: u.username || 'user',
+              telegram_verified: Boolean(u.telegram_verified && u.telegram_chat_id),
+              telegram_username: u.telegram_username || '',
               unread_count: msgs.filter((m) => m.sender_role === 'user' && !m.is_read_by_admin).length,
               last_message: msgs.length > 0 ? (msgs[msgs.length - 1].message || '[Ảnh]') : '',
             };
@@ -1743,9 +1746,12 @@ export default async function handler(req, res) {
         const d = await readJson(req);
         const text = String(d.message || '').trim();
         if (!text) return json(res, 422, { error: 'Nhập nội dung phản hồi' });
+        let targetUserId = 0;
+        let stateAfter = null;
         const saved = await mutateState((st) => {
           const room = st.support_rooms.find((r) => r.id === rid);
           if (!room) throw new Error('Phòng chat không tồn tại');
+          targetUserId = Number(room.user_id || 0);
           room.last_message_at = nowIso();
           const item = {
             id: nextId(st, 'messages'), room_id: rid, sender_id: user.id, sender_role: 'admin',
@@ -1754,9 +1760,15 @@ export default async function handler(req, res) {
           st.support_messages.push(item);
           const enriched = { ...item, sender_username: user.username };
           emitRealtime(st, { type: 'chat_message', scope: `user:${room.user_id}`, payload: { room_id: rid, message_item: enriched } });
+          stateAfter = st;
           return enriched;
         });
-        return json(res, 201, { message_item: saved });
+        let telegramSent = false;
+        if (stateAfter && targetUserId) {
+          const tgRes = await sendSupportReplyToUserTelegram(stateAfter, targetUserId, text, req).catch(() => null);
+          telegramSent = Boolean(tgRes?.ok);
+        }
+        return json(res, 201, { message_item: saved, telegram_sent: telegramSent });
       }
 
       if (routePath === '/admin/media/upload' && method === 'POST') {
