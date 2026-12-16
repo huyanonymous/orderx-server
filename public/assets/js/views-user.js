@@ -1294,36 +1294,45 @@ export async function renderVerifyTelegram(root) {
   root.innerHTML = `
     <div class="verify-page">
       <header class="verify-topbar">
-        <a href="/" data-link class="brand" aria-label="OrderX">${ICONS.orderx(34)}</a>
-        <div style="display:flex;align-items:center;gap:10px">
-          <span class="badge badge-neutral">@${OX.esc(OX.user?.username || 'member')}</span>
+        <a href="/" data-link class="brand" aria-label="OrderX">${ICONS.orderx(30)}</a>
+        <div class="verify-topbar-right">
+          <span class="badge badge-neutral verify-user-pill">@${OX.esc(OX.user?.username || 'member')}</span>
           <button type="button" id="vg-logout" class="btn btn-secondary btn-sm">Đăng xuất</button>
         </div>
       </header>
       <main class="verify-body">
-        <div class="verify-card" style="text-align:center;color:var(--muted)">Đang tải thông tin xác thực Telegram...</div>
+        <div class="verify-card">
+          <div class="verify-head" style="color:var(--muted)">Đang tải thông tin xác thực Telegram...</div>
+        </div>
       </main>
     </div>
   `;
 
-  const bindLogout = () => {
-    document.getElementById('vg-logout')?.addEventListener('click', async () => {
-      await OX.api('/api/auth/logout', { method: 'POST' }).catch(() => {});
-      OX.user = null;
-      OX.cache = { tasks: null, history: null, finances: null, referrals: null };
-      OX.shellMounted = false;
-      OX.stopRealtime();
-      OX.toast('Đã đăng xuất', 'info');
-      OX.go('/login');
-    });
-  };
-  bindLogout();
+  document.getElementById('vg-logout')?.addEventListener('click', async () => {
+    await OX.api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    OX.user = null;
+    OX.cache = { tasks: null, history: null, finances: null, referrals: null };
+    OX.shellMounted = false;
+    OX.stopRealtime();
+    OX.toast('Đã đăng xuất', 'info');
+    OX.go('/login');
+  });
 
   let info = null;
   try {
     info = await OX.api('/api/telegram/verify-info');
   } catch (err) {
-    root.querySelector('.verify-body').innerHTML = `<div class="verify-card"><h2 class="panel-title">Không tải được cấu hình xác thực</h2><p class="text-secondary" style="margin:0">${OX.esc(err.message)}</p><button type="button" id="vg-retry" class="btn btn-primary">Thử lại</button></div>`;
+    root.querySelector('.verify-body').innerHTML = `
+      <div class="verify-card">
+        <div class="verify-head">
+          <h1>Không tải được cấu hình xác thực</h1>
+          <p>${OX.esc(err.message)}</p>
+        </div>
+        <div class="verify-section">
+          <button type="button" id="vg-retry" class="btn btn-primary verify-cta">Thử lại</button>
+        </div>
+      </div>
+    `;
     document.getElementById('vg-retry')?.addEventListener('click', () => renderVerifyTelegram(root));
     return;
   }
@@ -1341,72 +1350,80 @@ export async function renderVerifyTelegram(root) {
   const startCmd = info.verify_code ? `/start ${info.verify_code}` : '';
   let stepIdx = 1;
 
-  const groupsStepHtml = hasGroups ? `
-    <div class="verify-step">
-      <div class="verify-step-head"><span class="verify-step-num">${stepIdx++}</span><span>Tham gia ${groups.length} nhóm Telegram bắt buộc</span></div>
-      <div class="text-secondary" style="font-size:.8125rem">Bấm vào từng nhóm bên dưới để tham gia trước. Bot sẽ tự động kiểm tra bạn đã vào đủ nhóm chưa.</div>
-      <div style="display:flex;flex-direction:column;gap:8px">
+  const groupsSectionHtml = hasGroups ? `
+    <section class="verify-section">
+      <div class="verify-step-head">
+        <span class="verify-step-num">${stepIdx++}</span>
+        <span>Tham gia ${groups.length} nhóm Telegram bắt buộc</span>
+      </div>
+      <p class="verify-step-desc">Tham gia đầy đủ các nhóm bên dưới trước khi xác thực với Bot.</p>
+      <div class="verify-group-list">
         ${groups.map((g, i) => `
           <div class="verify-group-row">
-            <div style="display:flex;align-items:center;gap:10px;min-width:0">
+            <div class="verify-group-info">
               ${ICONS.telegram(22)}
               <div style="min-width:0">
-                <div style="font-weight:700;font-size:.875rem;color:var(--text)">${i + 1}. ${OX.esc(g.title)}</div>
+                <div class="verify-group-title">${i + 1}. ${OX.esc(g.title)}</div>
                 <div class="text-muted" style="font-size:.75rem">Nhóm bắt buộc tham gia</div>
               </div>
             </div>
             ${g.invite_url
-              ? `<a href="${OX.esc(g.invite_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-soft btn-sm">Tham gia nhóm ↗</a>`
-              : `<span class="badge badge-warn">Chưa có link mời</span>`}
+              ? `<a href="${OX.esc(g.invite_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-soft btn-sm">Tham gia ↗</a>`
+              : `<span class="badge badge-warn">Chưa có link</span>`}
           </div>
         `).join('')}
       </div>
-    </div>
+    </section>
   ` : '';
 
-  const botStepHtml = `
-    <div class="verify-step">
-      <div class="verify-step-head"><span class="verify-step-num">${stepIdx++}</span><span>Xác thực tài khoản qua ${OX.esc(botLabel)}</span></div>
-      <div class="text-secondary" style="font-size:.8125rem">Bấm nút bên dưới để mở Telegram, sau đó nhấn <strong>Start / Bắt đầu</strong> trong Bot. Nếu Bot báo chưa vào đủ nhóm, hãy tham gia rồi bấm nút kiểm tra lại ngay trong Bot.</div>
+  const botSectionHtml = `
+    <section class="verify-section">
+      <div class="verify-step-head">
+        <span class="verify-step-num">${stepIdx++}</span>
+        <span>Xác thực qua ${OX.esc(botLabel)}</span>
+      </div>
+      <p class="verify-step-desc">Bấm nút bên dưới để mở Telegram và nhấn <strong>Start / Bắt đầu</strong> trong Bot để liên kết tài khoản.</p>
       ${info.deep_link
-        ? `<a href="${OX.esc(info.deep_link)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-lg" style="width:100%;display:inline-flex;align-items:center;justify-content:center;gap:8px">${ICONS.telegram(20)}<span>Mở ${OX.esc(botLabel)} để xác thực ngay</span></a>`
+        ? `<a href="${OX.esc(info.deep_link)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary verify-cta">${ICONS.telegram(18)}<span>Mở Bot Telegram xác thực</span></a>`
         : `<div class="badge badge-warn">Admin chưa cấu hình tên Bot Telegram</div>`}
       ${startCmd ? `
-        <div class="verify-code-box">
-          <div style="min-width:0">
-            <div class="text-muted" style="font-size:.72rem">Hoặc gửi thủ công lệnh này cho Bot:</div>
-            <code class="mono" style="font-size:.8125rem;font-weight:700;color:var(--accent);word-break:break-all">${OX.esc(startCmd)}</code>
+        <div class="verify-cmd-row">
+          <div class="verify-cmd-text">
+            <div class="text-muted" style="font-size:.72rem;margin-bottom:2px">Hoặc gửi lệnh thủ công cho Bot:</div>
+            <code class="mono verify-cmd-code">${OX.esc(startCmd)}</code>
           </div>
-          <button type="button" id="vg-copy-cmd" class="btn btn-secondary btn-sm">Sao chép lệnh</button>
+          <button type="button" id="vg-copy-cmd" class="btn btn-secondary btn-sm">Sao chép</button>
         </div>
       ` : ''}
-    </div>
+    </section>
   `;
 
-  const checkStepHtml = `
-    <div class="verify-step">
-      <div class="verify-step-head"><span class="verify-step-num">${stepIdx++}</span><span>Hoàn tất & mở khóa tài khoản</span></div>
-      <div id="vg-msg" class="text-secondary" style="font-size:.8125rem">Trang web sẽ <strong>tự động mở khóa</strong> ngay khi Bot báo xác thực thành công. Bạn cũng có thể bấm nút bên dưới để kiểm tra tức thì.</div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-        <button type="button" id="vg-recheck" class="btn btn-ok">Tôi đã xác thực — Kiểm tra ngay</button>
-        <span style="display:inline-flex;align-items:center;gap:6px;font-size:.78rem;color:var(--ok);font-weight:600"><span class="live-dot"></span>Đang lắng nghe realtime...</span>
+  const checkSectionHtml = `
+    <section class="verify-section subtle">
+      <div class="verify-step-head">
+        <span class="verify-step-num">${stepIdx++}</span>
+        <span>Mở khóa tài khoản</span>
       </div>
-    </div>
+      <div id="vg-msg" style="display:none" class="verify-feedback"></div>
+      <button type="button" id="vg-recheck" class="btn btn-ok verify-cta">Tôi đã xác thực — Kiểm tra ngay</button>
+      <div class="verify-status-line">
+        <span class="live-dot"></span>
+        <span>Tự động mở khóa ngay khi Bot xác nhận thành công</span>
+      </div>
+    </section>
   `;
 
   root.querySelector('.verify-body').innerHTML = `
     <div class="verify-card">
-      <div>
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-          <span class="badge badge-accent">Yêu cầu bảo mật & nhận kèo</span>
-          <span class="badge badge-neutral mono">@${OX.esc(OX.user?.username || '')}</span>
-        </div>
-        <h1 style="font-size:1.375rem;margin-bottom:6px">Xác thực tài khoản qua Bot Telegram</h1>
-        <p class="text-secondary" style="margin:0;font-size:.875rem">Để bảo vệ tài khoản và nhận thông báo kèo mới trực tiếp qua Telegram, vui lòng hoàn tất bước xác thực 1 lần dưới đây.</p>
+      <div class="verify-head">
+        <div class="verify-icon-badge" aria-hidden="true">${ICONS.telegram(28)}</div>
+        <span class="badge badge-accent">Yêu cầu xác thực 1 lần</span>
+        <h1>Xác thực tài khoản Telegram</h1>
+        <p>Liên kết <strong>${OX.esc(botLabel)}</strong> để mở khóa tài khoản <strong>@${OX.esc(OX.user?.username || '')}</strong> và nhận thông báo kèo mới trực tiếp.</p>
       </div>
-      ${groupsStepHtml}
-      ${botStepHtml}
-      ${checkStepHtml}
+      ${groupsSectionHtml}
+      ${botSectionHtml}
+      ${checkSectionHtml}
     </div>
   `;
 
@@ -1433,8 +1450,11 @@ export async function renderVerifyTelegram(root) {
         return;
       }
       if (!silent) {
-        const errText = res.reason || 'Chưa phát hiện xác thực thành công. Hãy mở Bot, tham gia đủ nhóm và bấm kiểm tra lại trong Bot.';
-        if (msgEl) msgEl.innerHTML = `<span style="color:var(--danger);font-weight:600">${OX.esc(errText)}</span>`;
+        const errText = res.reason || 'Chưa phát hiện xác thực thành công. Hãy mở Bot, tham gia đủ nhóm và bấm kiểm tra lại.';
+        if (msgEl) {
+          msgEl.style.display = 'block';
+          msgEl.textContent = errText;
+        }
         OX.toast(errText, 'warning');
       }
     } catch (err) {
@@ -1450,7 +1470,6 @@ export async function renderVerifyTelegram(root) {
 
   document.getElementById('vg-recheck')?.addEventListener('click', () => runRecheck(false));
 
-  // Auto-check silently when user switches back from Telegram app to browser!
   let lastFocusCheck = 0;
   const onReturn = () => {
     if (document.hidden) return;
