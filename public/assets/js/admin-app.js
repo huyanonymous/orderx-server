@@ -664,24 +664,44 @@ async function viewTasks(view) {
 async function viewUsers(view) {
   const r = await ADM.api('/api/admin/users');
   ADM.cachedUsers = r.users || [];
+  const verifiedTotal = ADM.cachedUsers.filter((u) => u.role !== 'admin' && u.telegram_verified).length;
+  const memberTotal = ADM.cachedUsers.filter((u) => u.role !== 'admin').length;
+
   view.innerHTML = `
-    <div class="page-head"><div><h1>Quản lý thành viên</h1><p>Tra cứu số dư, ngân hàng và cộng/trừ ví trực tiếp (cập nhật realtime sang màn hình thành viên).</p></div></div>
-    <div class="toolbar"><input id="us-q" class="input" style="max-width:360px" placeholder="Tìm username, email, SĐT Zalo..."></div>
-    <div class="table-wrap"><table class="ox-table"><thead><tr><th>Thành viên</th><th>Vai trò & Hạng</th><th class="col-num">Số dư ví</th><th class="col-num">Đơn HT</th><th>Ngân hàng</th><th>Thao tác</th></tr></thead><tbody id="us-tb"></tbody></table></div>
+    <div class="page-head">
+      <div><h1>Quản lý thành viên</h1><p>Tra cứu số dư, trạng thái xác thực Telegram (${verifiedTotal}/${memberTotal} đã xác thực), ngân hàng và gửi tin nhắn riêng qua Bot.</p></div>
+      <button type="button" id="us-tg-all" class="btn btn-primary btn-sm">Gửi tin nhắn Telegram (Riêng / Tất cả)</button>
+    </div>
+    <div class="toolbar"><input id="us-q" class="input" style="max-width:360px" placeholder="Tìm username, email, SĐT Zalo, Telegram..."></div>
+    <div class="table-wrap"><table class="ox-table"><thead><tr><th>Thành viên</th><th>Telegram</th><th>Vai trò & Hạng</th><th class="col-num">Số dư ví</th><th class="col-num">Đơn HT</th><th>Ngân hàng</th><th>Thao tác</th></tr></thead><tbody id="us-tb"></tbody></table></div>
   `;
   function paint() {
     const q = (document.getElementById('us-q')?.value || '').trim().toLowerCase();
-    const list = ADM.cachedUsers.filter((u) => !q || `${u.username} ${u.email} ${u.zalo_phone}`.toLowerCase().includes(q));
-    document.getElementById('us-tb').innerHTML = list.map((u) => `
-      <tr>
-        <td><strong>@${ADM.esc(u.username)}</strong><div class="text-muted" style="font-size:.75rem">${ADM.esc(u.email)} • ${ADM.esc(u.zalo_phone || '—')}</div></td>
-        <td><span class="badge badge-accent">${ADM.esc(u.role)}</span> <span class="badge badge-neutral">${ADM.esc(u.rank)}</span></td>
-        <td class="col-num mono text-ok" style="font-weight:700">${ADM.vnd(u.balance)}</td>
-        <td class="col-num mono">${u.completed_tasks_count}</td>
-        <td style="font-size:.8125rem">${u.has_bank_info ? `${ADM.esc(u.bank_name)}<div class="mono text-muted" style="font-size:.75rem">${ADM.esc(u.bank_account_number)}</div>` : '<span class="text-muted">Chưa liên kết</span>'}</td>
-        <td><button type="button" class="btn btn-soft btn-sm" data-adj="${u.id}|${ADM.esc(u.username)}">Cộng / Trừ ví</button></td>
-      </tr>
-    `).join('');
+    const list = ADM.cachedUsers.filter((u) => !q || `${u.username} ${u.email} ${u.zalo_phone} ${u.telegram_username || ''}`.toLowerCase().includes(q));
+    document.getElementById('us-tb').innerHTML = list.map((u) => {
+      const tgCell = u.role === 'admin'
+        ? '<span class="badge badge-neutral">Admin</span>'
+        : (u.telegram_verified
+          ? `<span class="badge badge-ok">✓ Đã xác thực</span><div class="text-muted mono" style="font-size:.72rem;margin-top:2px">${ADM.esc(u.telegram_username ? '@' + u.telegram_username : (u.telegram_full_name || 'Đã liên kết'))}</div>`
+          : '<span class="badge badge-warn">Chưa xác thực</span>');
+      return `
+        <tr>
+          <td><strong>@${ADM.esc(u.username)}</strong><div class="text-muted" style="font-size:.75rem">${ADM.esc(u.email)} • ${ADM.esc(u.zalo_phone || '—')}</div></td>
+          <td>${tgCell}</td>
+          <td><span class="badge badge-accent">${ADM.esc(u.role)}</span> <span class="badge badge-neutral">${ADM.esc(u.rank)}</span></td>
+          <td class="col-num mono text-ok" style="font-weight:700">${ADM.vnd(u.balance)}</td>
+          <td class="col-num mono">${u.completed_tasks_count}</td>
+          <td style="font-size:.8125rem">${u.has_bank_info ? `${ADM.esc(u.bank_name)}<div class="mono text-muted" style="font-size:.75rem">${ADM.esc(u.bank_account_number)}</div>` : '<span class="text-muted">Chưa liên kết</span>'}</td>
+          <td>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" class="btn btn-soft btn-sm" data-adj="${u.id}|${ADM.esc(u.username)}">Ví</button>
+              ${u.telegram_verified && u.has_telegram_chat ? `<button type="button" class="btn btn-primary btn-sm" data-tgdm="${u.id}">Nhắn TG</button>` : ''}
+              ${u.role !== 'admin' && u.telegram_verified ? `<button type="button" class="btn btn-secondary btn-sm" data-tgrst="${u.id}|${ADM.esc(u.username)}">Gỡ TG</button>` : ''}
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
     document.querySelectorAll('[data-adj]').forEach((b) => b.addEventListener('click', () => {
       const [id, un] = b.dataset.adj.split('|');
       ADM.showModal(`Điều chỉnh số dư @${un}`, `
@@ -699,8 +719,21 @@ async function viewUsers(view) {
         ADM.closeModal(); ADM.toast('Đã cập nhật số dư thành viên realtime', 'success'); viewUsers(view);
       });
     }));
+    document.querySelectorAll('[data-tgdm]').forEach((b) => b.addEventListener('click', () => {
+      openSendTelegramModal(Number(b.dataset.tgdm));
+    }));
+    document.querySelectorAll('[data-tgrst]').forEach((b) => b.addEventListener('click', async () => {
+      const [id, un] = b.dataset.tgrst.split('|');
+      if (!confirm(`Gỡ xác thực Telegram của @${un}? Thành viên sẽ phải xác thực lại Bot Telegram khi vào web.`)) return;
+      try {
+        const res = await ADM.api(`/api/admin/users/${id}/reset-telegram`, { method: 'POST' });
+        ADM.toast(res.message, 'success');
+        viewUsers(view);
+      } catch (err) { ADM.toast(err.message, 'error'); }
+    }));
   }
   document.getElementById('us-q').addEventListener('input', paint);
+  document.getElementById('us-tg-all').addEventListener('click', () => openSendTelegramModal(null));
   paint();
 }
 
@@ -897,56 +930,100 @@ async function viewSync(view) {
 async function viewBot(view) {
   const r = await ADM.api('/api/admin/sync');
   const s = r.settings || {};
+  const reqGroups = Array.isArray(s.required_telegram_groups) ? s.required_telegram_groups : [];
+
   view.innerHTML = `
     <div class="page-head">
-      <div><h1>Cấu hình Bot Telegram Node.js</h1><p>Phân luồng 2 kênh bảo mật: Group nhận kèo mới & giải ngân ẩn STK — Admin DM nhận duyệt bài, rút tiền & bấm duyệt 1 chạm.</p></div>
-      <span class="badge ${s.telegram_webhook_active ? 'badge-ok' : 'badge-neutral'}">${s.telegram_bot_username ? '@' + ADM.esc(s.telegram_bot_username) + ' • ' : ''}${s.telegram_webhook_active ? 'Webhook đang chạy' : 'Webhook chưa bật'}</span>
+      <div><h1>Cấu hình Bot Telegram Node.js</h1><p>Xác thực user bắt buộc (kiểm tra join Group), gửi kèo mới tới cả Group & từng user, và nhắn tin riêng tới từng thành viên hoặc tất cả.</p></div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <button type="button" id="bt-open-dm" class="btn btn-primary btn-sm">Gửi tin nhắn riêng tới User / Tất cả</button>
+        <span class="badge ${s.telegram_webhook_active ? 'badge-ok' : 'badge-neutral'}">${s.telegram_bot_username ? '@' + ADM.esc(s.telegram_bot_username) + ' • ' : ''}${s.telegram_webhook_active ? 'Webhook đang chạy' : 'Webhook chưa bật'}</span>
+      </div>
     </div>
 
     <div class="grid-split">
-      <form id="f-bot" class="panel">
-        <div class="grid-2" style="margin-bottom:16px">
-          <div style="padding:12px;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent-border);font-size:.8125rem">
-            <strong>Kênh 1 — Group Chat công khai</strong>
-            <div class="text-secondary" style="margin-top:4px">Bắn kèo mới realtime & thông báo rút tiền thành công đã che kín STK.</div>
+      <div style="display:flex;flex-direction:column;gap:16px">
+        <form id="f-bot" class="panel">
+          <div class="grid-2" style="margin-bottom:16px">
+            <div style="padding:12px;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent-border);font-size:.8125rem">
+              <strong>Kênh 1 — Group & DM thành viên</strong>
+              <div class="text-secondary" style="margin-top:4px">Bắn kèo mới tới cả Group lẫn từng thành viên đã xác thực Bot; báo rút tiền ẩn STK lên Group.</div>
+            </div>
+            <div style="padding:12px;border-radius:8px;background:var(--ok-bg);border:1px solid var(--ok-border);font-size:.8125rem">
+              <strong>Kênh 2 — Admin DM riêng tư</strong>
+              <div class="text-secondary" style="margin-top:4px">Nhận duyệt bài, báo giao, lệnh rút (đủ STK), đổi NH & chat có nút bấm duyệt 1 chạm.</div>
+            </div>
           </div>
-          <div style="padding:12px;border-radius:8px;background:var(--ok-bg);border:1px solid var(--ok-border);font-size:.8125rem">
-            <strong>Kênh 2 — Admin DM riêng tư</strong>
-            <div class="text-secondary" style="margin-top:4px">Nhận duyệt bài, báo giao, lệnh rút (đủ STK), đổi NH & chat có nút bấm duyệt.</div>
+
+          <div class="field">
+            <label class="field-label" for="bt-tok"><span>Telegram Bot Token (@BotFather)</span><button type="button" id="bt-ver" class="btn btn-soft btn-sm">Kiểm tra Token & Menu /</button></label>
+            <input id="bt-tok" class="input mono" type="password" placeholder="${s.has_telegram_token ? 'Đã lưu mã hóa — để trống nếu giữ nguyên' : 'Dán Bot Token từ @BotFather'}">
           </div>
-        </div>
+          <div class="grid-2">
+            <div class="field"><label class="field-label" for="bt-gid">Group Chat ID chính</label><input id="bt-gid" class="input mono" value="${ADM.esc(s.telegram_group_chat_id || '')}" placeholder="-100..."><div class="field-hint">Thêm Bot vào Group rồi gõ /chatid</div></div>
+            <div class="field"><label class="field-label" for="bt-aid">Admin Chat ID (riêng tư)</label><input id="bt-aid" class="input mono" value="${ADM.esc(s.telegram_admin_chat_id || '')}" placeholder="ID cá nhân"><div class="field-hint">Nhắn riêng cho Bot lệnh /chatid</div></div>
+          </div>
+          <div class="grid-2">
+            <div class="field"><label class="field-label" for="bt-url">Link Telegram hiển thị web</label><input id="bt-url" class="input" value="${ADM.esc(s.telegram_bot_url || '')}" placeholder="https://t.me/..."></div>
+            <div class="field"><label class="field-label" for="bt-zalo">Link nhóm Zalo</label><input id="bt-zalo" class="input" value="${ADM.esc(s.zalo_group_url || '')}" placeholder="https://zalo.me/g/..."></div>
+          </div>
 
-        <div class="field">
-          <label class="field-label" for="bt-tok"><span>Telegram Bot Token (@BotFather)</span><button type="button" id="bt-ver" class="btn btn-soft btn-sm">Kiểm tra Token & Menu /</button></label>
-          <input id="bt-tok" class="input mono" type="password" placeholder="${s.has_telegram_token ? 'Đã lưu mã hóa — để trống nếu giữ nguyên' : 'Dán Bot Token từ @BotFather'}">
-        </div>
-        <div class="grid-2">
-          <div class="field"><label class="field-label" for="bt-gid">Group Chat ID</label><input id="bt-gid" class="input mono" value="${ADM.esc(s.telegram_group_chat_id || '')}" placeholder="-100..."><div class="field-hint">Thêm Bot vào Group rồi gõ /chatid</div></div>
-          <div class="field"><label class="field-label" for="bt-aid">Admin Chat ID (riêng tư)</label><input id="bt-aid" class="input mono" value="${ADM.esc(s.telegram_admin_chat_id || '')}" placeholder="ID cá nhân"><div class="field-hint">Nhắn riêng cho Bot lệnh /chatid</div></div>
-        </div>
-        <div class="grid-2">
-          <div class="field"><label class="field-label" for="bt-url">Link Telegram hiển thị web</label><input id="bt-url" class="input" value="${ADM.esc(s.telegram_bot_url || '')}" placeholder="https://t.me/..."></div>
-          <div class="field"><label class="field-label" for="bt-zalo">Link nhóm Zalo</label><input id="bt-zalo" class="input" value="${ADM.esc(s.zalo_group_url || '')}" placeholder="https://zalo.me/g/..."></div>
-        </div>
+          <div class="grid-2" style="padding:12px;border-radius:8px;background:var(--surface-subtle);border:1px solid var(--line);margin-bottom:16px;font-size:.8125rem">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="bt-en" ${s.telegram_enabled ? 'checked' : ''}> Bật Bot Telegram</label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:700;color:var(--accent)"><input type="checkbox" id="bt-reqv" ${s.require_telegram_verify !== false ? 'checked' : ''}> Bắt buộc user xác thực Bot (mới & cũ)</label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="bt-tsk" ${s.tg_notify_tasks ? 'checked' : ''}> Group: Báo kèo mới realtime</label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:700;color:var(--ok)"><input type="checkbox" id="bt-utsk" ${s.tg_notify_users_new_tasks !== false ? 'checked' : ''}> User DM: Gửi kèo mới cho từng user</label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="bt-wdg" ${s.tg_notify_withdrawal_group !== false ? 'checked' : ''}> Group: Báo rút tiền (Ẩn STK)</label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="bt-sub" ${s.tg_notify_submissions ? 'checked' : ''}> Admin DM: Duyệt bài & Báo giao</label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="bt-wd" ${s.tg_notify_withdrawals ? 'checked' : ''}> Admin DM: Lệnh rút tiền mới</label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="bt-bk" ${s.tg_notify_banks ? 'checked' : ''}> Admin DM: Duyệt ngân hàng</label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="bt-sp" ${s.tg_notify_support ? 'checked' : ''}> Admin DM: Tin nhắn hỗ trợ</label>
+          </div>
 
-        <div class="grid-2" style="padding:12px;border-radius:8px;background:var(--surface-subtle);border:1px solid var(--line);margin-bottom:16px;font-size:.8125rem">
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="bt-en" ${s.telegram_enabled ? 'checked' : ''}> Bật Bot Telegram</label>
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="bt-tsk" ${s.tg_notify_tasks ? 'checked' : ''}> Group: Báo kèo mới realtime</label>
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="bt-wdg" ${s.tg_notify_withdrawal_group !== false ? 'checked' : ''}> Group: Báo rút tiền (Ẩn STK)</label>
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="bt-sub" ${s.tg_notify_submissions ? 'checked' : ''}> Admin DM: Duyệt bài & Báo giao</label>
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="bt-wd" ${s.tg_notify_withdrawals ? 'checked' : ''}> Admin DM: Lệnh rút tiền mới</label>
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="bt-bk" ${s.tg_notify_banks ? 'checked' : ''}> Admin DM: Duyệt ngân hàng</label>
-          <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="bt-sp" ${s.tg_notify_support ? 'checked' : ''}> Admin DM: Tin nhắn hỗ trợ</label>
-        </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="submit" class="btn btn-primary">Lưu cấu hình Bot</button>
+            <button type="button" id="bt-wh" class="btn btn-ok">Kích hoạt Webhook & Menu /</button>
+            <button type="button" id="bt-t1" class="btn btn-secondary btn-sm">Test Kèo Group</button>
+            <button type="button" id="bt-t2" class="btn btn-secondary btn-sm">Test Rút Tiền Group</button>
+            <button type="button" id="bt-t3" class="btn btn-secondary btn-sm">Test Admin DM</button>
+          </div>
+        </form>
 
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button type="submit" class="btn btn-primary">Lưu cấu hình Bot</button>
-          <button type="button" id="bt-wh" class="btn btn-ok">Kích hoạt Webhook & Menu /</button>
-          <button type="button" id="bt-t1" class="btn btn-secondary btn-sm">Test Kèo Group</button>
-          <button type="button" id="bt-t2" class="btn btn-secondary btn-sm">Test Rút Tiền Group</button>
-          <button type="button" id="bt-t3" class="btn btn-secondary btn-sm">Test Admin DM</button>
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Các Group bắt buộc tham gia khi xác thực (${reqGroups.length})</h2>
+              <div class="text-muted" style="font-size:.8125rem">Thiết lập trực tiếp ngay tại Group: thêm Bot làm <strong>Quản trị viên</strong> trong Group cần bắt buộc join rồi gõ <code>/setjoin</code> (hoặc <code>/setjoin https://t.me/link_moi</code>). Gõ <code>/deljoin</code> trong Group để gỡ.</div>
+            </div>
+          </div>
+
+          <div class="table-wrap" style="margin-bottom:14px">
+            <table class="ox-table">
+              <thead><tr><th>Tên nhóm</th><th>Chat ID</th><th>Link mời</th><th></th></tr></thead>
+              <tbody>
+                ${reqGroups.length ? reqGroups.map((g) => `
+                  <tr>
+                    <td><strong>${ADM.esc(g.title)}</strong></td>
+                    <td class="mono" style="font-size:.8rem">${ADM.esc(g.chat_id)}</td>
+                    <td style="font-size:.8rem">${g.invite_url ? `<a href="${ADM.esc(g.invite_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">${ADM.esc(g.invite_url)}</a>` : '<span class="text-muted">Chưa có link mời</span>'}</td>
+                    <td style="text-align:right"><button type="button" class="btn btn-danger btn-sm" data-delgrp="${ADM.esc(g.chat_id)}">Gỡ</button></td>
+                  </tr>
+                `).join('') : '<tr><td colspan="4" style="text-align:center;padding:18px;color:var(--muted)">Chưa có group nào — hãy gõ <code>/setjoin</code> ngay trong Group Telegram hoặc thêm thủ công bên dưới.</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+
+          <form id="f-add-grp" style="padding:12px;border-radius:8px;background:var(--surface-subtle);border:1px solid var(--line)">
+            <div style="font-size:.8125rem;font-weight:700;margin-bottom:8px">Thêm / Cập nhật link mời Group thủ công</div>
+            <div class="grid-3">
+              <input id="gr-id" class="input mono" placeholder="Chat ID (-100...)" required>
+              <input id="gr-t" class="input" placeholder="Tên nhóm (VD: Cộng đồng OrderX)" required>
+              <input id="gr-l" class="input" placeholder="Link mời https://t.me/...">
+            </div>
+            <div style="margin-top:8px;display:flex;justify-content:flex-end"><button type="submit" class="btn btn-secondary btn-sm">Lưu Group yêu cầu</button></div>
+          </form>
         </div>
-      </form>
+      </div>
 
       <div class="panel">
         <div class="panel-head"><h2 class="panel-title">Danh sách lệnh Bot</h2></div>
@@ -954,6 +1031,11 @@ async function viewBot(view) {
           <table class="ox-table">
             <thead><tr><th>Lệnh</th><th>Phạm vi</th><th>Tác dụng</th></tr></thead>
             <tbody>
+              <tr><td class="mono">/setjoin [link]</td><td>Tại Group</td><td>Thêm Group hiện tại vào danh sách bắt buộc join khi xác thực</td></tr>
+              <tr><td class="mono">/deljoin</td><td>Tại Group / Admin</td><td>Gỡ Group khỏi danh sách bắt buộc join</td></tr>
+              <tr><td class="mono">/listjoin</td><td>Group / Admin</td><td>Xem toàn bộ các Group đang bắt buộc join</td></tr>
+              <tr><td class="mono">/dm user nội_dung</td><td>Admin DM</td><td>Nhắn tin riêng trực tiếp qua Bot tới 1 thành viên cụ thể</td></tr>
+              <tr><td class="mono">/guitatca nội_dung</td><td>Admin DM</td><td>Gửi tin nhắn riêng tới toàn bộ thành viên đã xác thực</td></tr>
               <tr><td class="mono">/admin</td><td>Admin DM</td><td>Mở bảng điều khiển và nút bấm duyệt</td></tr>
               <tr><td class="mono">/duyet</td><td>Admin DM</td><td>Xem hàng chờ duyệt bài và bấm duyệt</td></tr>
               <tr><td class="mono">/hoantat ID [tiền]</td><td>Admin DM</td><td>Đối soát hoàn tất và cộng ví ngay</td></tr>
@@ -972,6 +1054,8 @@ async function viewBot(view) {
     </div>
   `;
 
+  document.getElementById('bt-open-dm').addEventListener('click', () => openSendTelegramModal(null));
+
   document.getElementById('f-bot').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
@@ -979,6 +1063,8 @@ async function viewBot(view) {
         method: 'POST',
         body: {
           telegram_enabled: document.getElementById('bt-en').checked,
+          require_telegram_verify: document.getElementById('bt-reqv').checked,
+          tg_notify_users_new_tasks: document.getElementById('bt-utsk').checked,
           telegram_bot_token: document.getElementById('bt-tok').value.trim(),
           telegram_group_chat_id: document.getElementById('bt-gid').value.trim(),
           telegram_admin_chat_id: document.getElementById('bt-aid').value.trim(),
@@ -996,6 +1082,30 @@ async function viewBot(view) {
       viewBot(view);
     } catch (err) { ADM.toast(err.message, 'error'); }
   });
+  document.getElementById('f-add-grp').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await ADM.api('/api/admin/telegram/groups', {
+        method: 'POST',
+        body: {
+          chat_id: document.getElementById('gr-id').value.trim(),
+          title: document.getElementById('gr-t').value.trim(),
+          invite_url: document.getElementById('gr-l').value.trim(),
+        },
+      });
+      ADM.toast(res.message, 'success');
+      viewBot(view);
+    } catch (err) { ADM.toast(err.message, 'error'); }
+  });
+  view.querySelectorAll('[data-delgrp]').forEach((b) => b.addEventListener('click', async () => {
+    const cid = b.dataset.delgrp;
+    if (!confirm(`Gỡ group ${cid} khỏi danh sách bắt buộc tham gia?`)) return;
+    try {
+      const res = await ADM.api('/api/admin/telegram/groups/delete', { method: 'POST', body: { chat_id: cid } });
+      ADM.toast(res.message, 'success');
+      viewBot(view);
+    } catch (err) { ADM.toast(err.message, 'error'); }
+  }));
   document.getElementById('bt-ver').addEventListener('click', async () => {
     try { const res = await ADM.api('/api/admin/telegram/verify', { method: 'POST', body: { bot_token: document.getElementById('bt-tok').value.trim() } }); ADM.toast(res.message, 'success'); viewBot(view); }
     catch (err) { ADM.toast(err.message, 'error'); }
@@ -1847,6 +1957,83 @@ function openBroadcastModal() {
     body.also_telegram_group = document.getElementById('bc-tg').checked;
     try { const r = await ADM.api('/api/admin/notifications/broadcast', { method: 'POST', body }); ADM.closeModal(); ADM.toast(r.message, 'success'); }
     catch (err) { ADM.toast(err.message, 'error'); }
+  });
+}
+
+async function openSendTelegramModal(preselectUserId = null) {
+  let users = Array.isArray(ADM.cachedUsers) && ADM.cachedUsers.length ? ADM.cachedUsers : [];
+  if (!users.length) {
+    try {
+      const r = await ADM.api('/api/admin/users');
+      users = r.users || [];
+      ADM.cachedUsers = users;
+    } catch {}
+  }
+  const verifiedUsers = users.filter((u) => u.telegram_verified && u.has_telegram_chat);
+  const initTarget = preselectUserId ? 'user' : 'all';
+
+  ADM.showModal('Gửi tin nhắn riêng qua Bot Telegram', `
+    <form id="mf-tgdm">
+      <div class="field">
+        <label class="field-label" for="tdm-mode">Đối tượng nhận tin</label>
+        <select id="tdm-mode" class="select">
+          <option value="all" ${initTarget === 'all' ? 'selected' : ''}>Tất cả thành viên đã xác thực Telegram (${verifiedUsers.length} người)</option>
+          <option value="user" ${initTarget === 'user' ? 'selected' : ''}>Gửi riêng tới 1 thành viên cụ thể</option>
+        </select>
+      </div>
+      <div class="field" id="tdm-uwrap" style="display:${initTarget === 'user' ? 'block' : 'none'}">
+        <label class="field-label" for="tdm-uid">Chọn thành viên đã xác thực Telegram</label>
+        <select id="tdm-uid" class="select">
+          ${verifiedUsers.length
+            ? verifiedUsers.map((u) => `<option value="${u.id}" ${Number(preselectUserId) === Number(u.id) ? 'selected' : ''}>@${ADM.esc(u.username)} ${u.telegram_username ? '(TG: @' + ADM.esc(u.telegram_username) + ')' : ''}</option>`).join('')
+            : '<option value="">Chưa có thành viên nào xác thực Telegram</option>'}
+        </select>
+      </div>
+      <div class="field"><label class="field-label" for="tdm-title">Tiêu đề (tùy chọn)</label><input id="tdm-title" class="input" placeholder="VD: Thông báo quan trọng từ Admin OrderX"></div>
+      <div class="field"><label class="field-label" for="tdm-msg">Nội dung tin nhắn *</label><textarea id="tdm-msg" class="textarea" required placeholder="Nhập nội dung gửi trực tiếp qua Bot Telegram tới thành viên..."></textarea></div>
+      <div class="field"><label class="field-label" for="tdm-link">Liên kết nút bấm đính kèm (tùy chọn)</label><input id="tdm-link" class="input" placeholder="VD: /tasks, /withdrawals hoặc https://..."></div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:.875rem;margin-bottom:16px;cursor:pointer"><input type="checkbox" id="tdm-web" checked> Đồng thời gửi thông báo chuông trên website</label>
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button type="button" class="btn btn-secondary" onclick="ADM.closeModal()">Hủy</button>
+        <button type="submit" id="tdm-sub" class="btn btn-primary">Gửi qua Bot Telegram</button>
+      </div>
+    </form>
+  `);
+
+  document.getElementById('tdm-mode').addEventListener('change', (e) => {
+    document.getElementById('tdm-uwrap').style.display = e.target.value === 'user' ? 'block' : 'none';
+  });
+
+  document.getElementById('mf-tgdm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const target = document.getElementById('tdm-mode').value;
+    const uid = Number(document.getElementById('tdm-uid')?.value || 0);
+    if (target === 'user' && !uid) {
+      ADM.toast('Chưa chọn thành viên đã xác thực Telegram', 'warning');
+      return;
+    }
+    const btn = document.getElementById('tdm-sub');
+    btn.disabled = true;
+    btn.textContent = 'Đang gửi...';
+    try {
+      const r = await ADM.api('/api/admin/telegram/send-user', {
+        method: 'POST',
+        body: {
+          target,
+          user_id: target === 'user' ? uid : null,
+          title: document.getElementById('tdm-title').value.trim(),
+          message: document.getElementById('tdm-msg').value.trim(),
+          link: document.getElementById('tdm-link').value.trim(),
+          also_web_notification: document.getElementById('tdm-web').checked,
+        },
+      });
+      ADM.closeModal();
+      ADM.toast(r.message, r.ok ? 'success' : 'warning');
+    } catch (err) {
+      ADM.toast(err.message, 'error');
+      btn.disabled = false;
+      btn.textContent = 'Gửi qua Bot Telegram';
+    }
   });
 }
 

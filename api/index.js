@@ -52,6 +52,7 @@ import {
   fetchLiveSlotStatus,
   getPublicCommunityLinks,
   maybeAutoSync,
+  normalizeRequiredGroups,
   proxyAllowedImage,
   recalculateAllSyncedTaskPrices,
   sanitizeSyncSettings,
@@ -59,13 +60,17 @@ import {
   testThoSanSaleConnection,
 } from '../lib/sync.js';
 import {
+  checkPendingWebVerification,
   deleteTrackedTelegramMessages,
   dispatchTelegramEvent,
   fetchBotInfo,
   getPublicOrigin,
+  getRequiredGroups,
+  getTelegramConfig,
   handleTelegramWebhook,
   registerBotCommands,
   registerBotWebhook,
+  sendAdminTelegramMessage,
   trackEntityTelegramMessages,
 } from '../lib/telegram.js';
 
@@ -137,13 +142,31 @@ function sanitizeUser(u) {
   if (!u) return null;
   const copy = { ...u };
   delete copy.password_hash;
+  delete copy.telegram_verify_token;
+  delete copy.telegram_chat_id;
+  delete copy.telegram_pending_chat_id;
+  delete copy.telegram_pending_username;
+  delete copy.telegram_pending_full_name;
   copy.balance = Number(copy.balance || 0);
   copy.total_task_earnings = Number(copy.total_task_earnings || 0);
   copy.total_referral_bonuses = Number(copy.total_referral_bonuses || 0);
   copy.completed_tasks_count = Number(copy.completed_tasks_count || 0);
   copy.days_active = calcDaysActive(copy.created_at);
   copy.has_bank_info = Boolean(String(copy.bank_name || '').trim() && String(copy.bank_account_number || '').trim() && String(copy.bank_account_holder_name || '').trim());
+  copy.telegram_verified = Boolean(u.telegram_verified);
+  copy.telegram_username = String(u.telegram_username || '');
+  copy.telegram_full_name = String(u.telegram_full_name || '');
+  copy.telegram_verified_at = u.telegram_verified_at || null;
+  copy.has_telegram_chat = Boolean(u.telegram_chat_id);
   return copy;
+}
+
+function isTelegramVerifyRequiredForUser(state, user) {
+  if (!user || user.role === 'admin') return false;
+  if (user.telegram_verified) return false;
+  if (state.sync_settings?.require_telegram_verify === false) return false;
+  const pub = getPublicCommunityLinks(state.sync_settings);
+  return Boolean(pub.bot_ready);
 }
 
 function getCurrentUser(state, req) {
@@ -370,10 +393,12 @@ export default async function handler(req, res) {
           referral_code: myRef, referred_by_id: referredById, referral_activated: 0,
           zalo_name: username, zalo_phone: zaloPhone,
           bank_name: '', bank_account_number: '', bank_account_holder_name: '', bank_branch: '',
+          telegram_verified: false, telegram_chat_id: '', telegram_username: '', telegram_full_name: '',
+          telegram_verified_at: null, telegram_verify_token: randomId(8),
           is_active: true, created_at: nowIso(),
         };
         state.users.push(user);
-        addNotification(state, id, 'Chào mừng gia nhập OrderX', 'Liên kết tài khoản ngân hàng trong Hồ sơ để sẵn sàng rút tiền công.', 'success', '/profile/bank-info');
+        addNotification(state, id, 'Chào mừng gia nhập OrderX', 'Hoàn tất xác thực Bot Telegram và liên kết ngân hàng để bắt đầu nhận kèo.', 'success', '/profile/bank-info');
         emitRealtime(state, { type: 'admin_refresh', scope: 'admin', payload: { entity: 'users', id } });
         tgState = state;
         return user;
@@ -381,7 +406,13 @@ export default async function handler(req, res) {
 
       if (tgState) await dispatchTelegramEvent(tgState, 'new_user', { username, role, zalo_phone: zaloPhone }, req, false).catch(() => {});
       setSessionCookie(res, signSessionToken({ uid: created.id, role: created.role }), req);
-      return json(res, 201, { message: 'Tạo tài khoản thành công', user: sanitizeUser(created), redirect: '/tasks' });
+      const needTgVerify = tgState ? isTelegramVerifyRequiredForUser(tgState, created) : false;
+      return json(res, 201, {
+        message: needTgVerify ? 'Tạo tài khoản thành công — vui lòng xác thực Bot Telegram để mở khóa' : 'Tạo tài khoản thành công',
+        user: sanitizeUser(created),
+        require_telegram_verify: needTgVerify,
+        redirect: needTgVerify ? '/verify-telegram' : '/tasks',
+      });
     }
 
     if (routePath === '/auth/login' && method === 'POST') {
@@ -396,7 +427,13 @@ export default async function handler(req, res) {
         return json(res, 401, { error: 'Tài khoản hoặc mật khẩu không chính xác' });
       }
       setSessionCookie(res, signSessionToken({ uid: user.id, role: user.role }), req);
-      return json(res, 200, { message: 'Đăng nhập thành công', user: sanitizeUser(user), redirect: user.role === 'admin' ? '/admin' : '/tasks' });
+      const needTgVerify = isTelegramVerifyRequiredForUser(state, user);
+      return json(res, 200, {
+        message: 'Đăng nhập thành công',
+        user: sanitizeUser(user),
+        require_telegram_verify: needTgVerify,
+        redirect: user.role === 'admin' ? '/admin' : (needTgVerify ? '/verify-telegram' : '/tasks'),
+      });
     }
 
     if (routePath === '/auth/logout' && method === 'POST') {
@@ -418,6 +455,7 @@ export default async function handler(req, res) {
       const mePayload = {
         authenticated: true,
         user: sanitizeUser(meUser),
+        require_telegram_verify: isTelegramVerifyRequiredForUser(state, meUser),
         banks: VN_BANKS,
         ranks: getDynamicRanks(state),
         settings: getSystemSettings(state),
@@ -516,6 +554,73 @@ export default async function handler(req, res) {
     const user = getCurrentUser(state, req);
     if (!user) return json(res, 401, { error: 'Vui lòng đăng nhập để tiếp tục' });
     const isAdmin = user.role === 'admin';
+
+    // ==================== USER TELEGRAM VERIFICATION ENDPOINTS (BEFORE VERIFY GUARD!) ====================
+    if (routePath === '/telegram/verify-info' && method === 'GET') {
+      const tgCfg = getTelegramConfig(state.sync_settings);
+      let pub = getPublicCommunityLinks(state.sync_settings);
+      let botUsername = pub.telegram_bot_username || '';
+      let verifyToken = String(user.telegram_verify_token || '').trim();
+
+      if (!botUsername && tgCfg.token) {
+        try {
+          const info = await fetchBotInfo(tgCfg.token);
+          if (info?.username) botUsername = String(info.username).trim();
+        } catch {}
+      }
+
+      if ((!user.telegram_verified && !verifyToken) || (botUsername && !state.sync_settings?.telegram_bot_username)) {
+        const nextTok = verifyToken || randomId(8);
+        await mutateState((st) => {
+          const u = st.users.find((x) => Number(x.id) === Number(user.id));
+          if (u && !u.telegram_verified && !u.telegram_verify_token) {
+            u.telegram_verify_token = nextTok;
+          }
+          if (botUsername && st.sync_settings && !st.sync_settings.telegram_bot_username) {
+            st.sync_settings.telegram_bot_username = botUsername;
+          }
+        });
+        verifyToken = nextTok;
+      }
+
+      const fresh = await readState();
+      const freshUser = fresh.users.find((x) => Number(x.id) === Number(user.id)) || user;
+      pub = getPublicCommunityLinks(fresh.sync_settings);
+      const resolvedBot = botUsername || pub.telegram_bot_username || '';
+      const verifyCode = verifyToken ? `verify_${verifyToken}` : '';
+      const deepLink = (resolvedBot && verifyCode) ? `https://t.me/${resolvedBot}?start=${encodeURIComponent(verifyCode)}` : '';
+
+      return json(res, 200, {
+        required: isTelegramVerifyRequiredForUser(fresh, freshUser),
+        telegram_verified: Boolean(freshUser.telegram_verified),
+        telegram_username: freshUser.telegram_username || '',
+        telegram_full_name: freshUser.telegram_full_name || '',
+        bot_ready: Boolean(tgCfg.token && resolvedBot),
+        bot_username: resolvedBot,
+        verify_code: verifyCode,
+        deep_link: deepLink,
+        required_groups: pub.required_telegram_groups || [],
+        user: sanitizeUser(freshUser),
+      });
+    }
+
+    if (routePath === '/telegram/verify-recheck' && method === 'POST') {
+      const result = await checkPendingWebVerification(user.id, req);
+      return json(res, 200, {
+        verified: Boolean(result.verified),
+        reason: result.reason || '',
+        missing_groups: result.missing_groups || [],
+        user: result.user ? sanitizeUser(result.user) : sanitizeUser(user),
+      });
+    }
+
+    // Allow lightweight realtime poll even on the verification screen
+    if (routePath !== '/realtime/poll' && isTelegramVerifyRequiredForUser(state, user)) {
+      return json(res, 403, {
+        error: 'Vui lòng xác thực tài khoản qua Bot Telegram trước khi sử dụng OrderX',
+        code: 'TELEGRAM_VERIFY_REQUIRED',
+      });
+    }
 
     // ==================== PROFILE & BANK INFO ====================
     if (routePath === '/profile/update' && method === 'POST') {
@@ -1263,6 +1368,8 @@ export default async function handler(req, res) {
           if ('telegram_bot_url' in d) s.telegram_bot_url = String(d.telegram_bot_url || '').trim();
           if ('zalo_group_url' in d) s.zalo_group_url = String(d.zalo_group_url || '').trim();
           if ('tg_notify_tasks' in d) s.tg_notify_tasks = Boolean(d.tg_notify_tasks);
+          if ('tg_notify_users_new_tasks' in d) s.tg_notify_users_new_tasks = Boolean(d.tg_notify_users_new_tasks);
+          if ('require_telegram_verify' in d) s.require_telegram_verify = Boolean(d.require_telegram_verify);
           if ('tg_notify_submissions' in d) s.tg_notify_submissions = Boolean(d.tg_notify_submissions);
           if ('tg_notify_withdrawals' in d) s.tg_notify_withdrawals = Boolean(d.tg_notify_withdrawals);
           if ('tg_notify_withdrawal_group' in d) s.tg_notify_withdrawal_group = Boolean(d.tg_notify_withdrawal_group);
@@ -1273,6 +1380,7 @@ export default async function handler(req, res) {
           s.next_retry_at = 0;
 
           recalculateAllSyncedTaskPrices(st);
+          emitRealtime(st, { type: 'settings_updated', scope: 'all', payload: { settings: getSystemSettings(st) } });
           return sanitizeSyncSettings(s);
         });
         return json(res, 200, { message: 'Đã lưu cấu hình thành công', settings: updated });
@@ -1309,12 +1417,82 @@ export default async function handler(req, res) {
         const token = decryptSecret(state.sync_settings?.telegram_bot_token_enc) || (process.env.TELEGRAM_BOT_TOKEN || '').trim();
         const origin = getPublicOrigin(req);
         const webhookUrl = `${origin}/api/telegram/webhook`;
+        const info = await fetchBotInfo(token).catch(() => null);
         const tgRes = await registerBotWebhook(token, webhookUrl, state.sync_settings?.telegram_admin_chat_id || '');
         await mutateState((st) => {
           st.sync_settings.telegram_webhook_active = true;
           st.sync_settings.telegram_webhook_url = webhookUrl;
+          if (info?.username) {
+            st.sync_settings.telegram_bot_username = info.username;
+            if (!st.sync_settings.telegram_bot_url || st.sync_settings.telegram_bot_url === 'https://t.me') {
+              st.sync_settings.telegram_bot_url = `https://t.me/${info.username}`;
+            }
+          }
         });
         return json(res, 200, { ok: true, webhook_url: webhookUrl, message: `Đã kích hoạt Webhook và Menu lệnh (${webhookUrl})`, telegram: tgRes });
+      }
+
+      if (routePath === '/admin/telegram/send-user' && method === 'POST') {
+        const d = await readJson(req);
+        const result = await sendAdminTelegramMessage(state, d, req);
+        const summary = result.target === 'all'
+          ? `Đã gửi tin nhắn riêng qua Bot Telegram tới ${result.sent}/${result.total} thành viên đã xác thực${result.failed ? ` (${result.failed} thất bại)` : ''}.`
+          : (result.sent > 0
+            ? `Đã gửi tin nhắn riêng qua Bot Telegram tới @${result.recipient_usernames[0] || 'thành viên'}.`
+            : 'Không thể gửi tin nhắn (người dùng có thể đã chặn Bot).');
+        return json(res, 200, { ok: result.sent > 0, result, message: summary });
+      }
+
+      if (routePath === '/admin/telegram/groups' && method === 'POST') {
+        const d = await readJson(req);
+        const cid = String(d.chat_id || '').trim();
+        const title = String(d.title || 'Group Telegram OrderX').trim().slice(0, 120);
+        const inviteUrl = String(d.invite_url || '').trim().slice(0, 300);
+        if (!/^-?\d+$/.test(cid)) return json(res, 422, { error: 'Chat ID nhóm không hợp lệ (VD: -1001234567890)' });
+        if (inviteUrl && !/^https?:\/\/t\.me\/.+/i.test(inviteUrl)) return json(res, 422, { error: 'Link mời phải bắt đầu bằng https://t.me/...' });
+        const groups = await mutateState((st) => {
+          const list = getRequiredGroups(st.sync_settings);
+          const idx = list.findIndex((g) => String(g.chat_id) === cid);
+          const entry = { chat_id: cid, title, invite_url: inviteUrl, added_at: nowIso() };
+          if (idx >= 0) list[idx] = entry;
+          else list.push(entry);
+          st.sync_settings.required_telegram_groups = normalizeRequiredGroups(list);
+          emitRealtime(st, { type: 'settings_updated', scope: 'all', payload: { settings: getSystemSettings(st) } });
+          return st.sync_settings.required_telegram_groups;
+        });
+        return json(res, 200, { groups, message: `Đã lưu group bắt buộc "${title}"` });
+      }
+
+      if (routePath === '/admin/telegram/groups/delete' && method === 'POST') {
+        const d = await readJson(req);
+        const cid = String(d.chat_id || '').trim();
+        if (!cid) return json(res, 422, { error: 'Thiếu Chat ID nhóm cần gỡ' });
+        const groups = await mutateState((st) => {
+          const list = getRequiredGroups(st.sync_settings).filter((g) => String(g.chat_id) !== cid);
+          st.sync_settings.required_telegram_groups = list;
+          emitRealtime(st, { type: 'settings_updated', scope: 'all', payload: { settings: getSystemSettings(st) } });
+          return list;
+        });
+        return json(res, 200, { groups, message: 'Đã gỡ group khỏi danh sách yêu cầu tham gia' });
+      }
+
+      const mResetTg = routePath.match(/^\/admin\/users\/(\d+)\/reset-telegram$/);
+      if (mResetTg && method === 'POST') {
+        const uid = Number(mResetTg[1]);
+        await mutateState((st) => {
+          const u = st.users.find((x) => Number(x.id) === uid);
+          if (!u) throw new Error('Không tìm thấy thành viên');
+          u.telegram_verified = false;
+          u.telegram_chat_id = '';
+          u.telegram_username = '';
+          u.telegram_full_name = '';
+          u.telegram_verified_at = null;
+          u.telegram_verify_token = randomId(8);
+          delete u.telegram_pending_chat_id;
+          emitRealtime(st, { type: 'telegram_unverified', scope: `user:${u.id}`, payload: { telegram_verified: false } });
+          emitRealtime(st, { type: 'admin_refresh', scope: 'admin', payload: { entity: 'users', id: u.id } });
+        });
+        return json(res, 200, { message: `Đã gỡ xác thực Telegram của thành viên #${uid} (user sẽ phải xác thực lại)` });
       }
 
       if (routePath === '/admin/telegram/test' && method === 'POST') {

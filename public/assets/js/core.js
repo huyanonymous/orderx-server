@@ -159,10 +159,21 @@ export const OX = {
         this.shellMounted = false;
         this.stopRealtime();
         this.go('/login');
+      } else if (res.status === 403 && data.code === 'TELEGRAM_VERIFY_REQUIRED' && window.location.pathname !== '/verify-telegram') {
+        if (this.user) this.user.telegram_verified = false;
+        this.shellMounted = false;
+        this.go('/verify-telegram');
       }
       throw new Error(data.error || data.message || `Lỗi máy chủ (${res.status})`);
     }
     return data;
+  },
+
+  needsTelegramVerify() {
+    if (!this.user || this.user.role === 'admin') return false;
+    if (this.user.telegram_verified) return false;
+    if (this.settings?.require_telegram_verify === false) return false;
+    return Boolean(this.community?.bot_ready);
   },
 
   async copy(text, okMsg = 'Đã sao chép') {
@@ -281,7 +292,9 @@ export const OX = {
           </nav>
           <div style="display:flex;align-items:center;gap:8px">
             ${u
-              ? `<a href="${u.role === 'admin' ? '/admin' : '/tasks'}" ${u.role === 'admin' ? '' : 'data-link'} class="btn btn-primary btn-sm">Mở bàn làm việc</a>`
+              ? (this.needsTelegramVerify()
+                ? `<a href="/verify-telegram" data-link class="btn btn-primary btn-sm">Xác thực Telegram</a>`
+                : `<a href="${u.role === 'admin' ? '/admin' : '/tasks'}" ${u.role === 'admin' ? '' : 'data-link'} class="btn btn-primary btn-sm">Mở bàn làm việc</a>`)
               : `<a href="/login" data-link class="btn btn-secondary btn-sm">Đăng nhập</a>
                  <a href="/register" data-link class="btn btn-primary btn-sm">Tạo tài khoản</a>`}
           </div>
@@ -714,6 +727,26 @@ export const OX = {
           const nextPopVer = Number(this.settings?.popup_version || 0);
           if (this.settings.popup_enabled && nextPopVer && nextPopVer !== prevPopVer) {
             this.maybeShowEntryPopup(true);
+          }
+        }
+        if (evt.type === 'telegram_verified') {
+          if (this.user) {
+            this.user.telegram_verified = true;
+            this.user.telegram_username = evt.payload?.telegram_username || this.user.telegram_username || '';
+            this.user.telegram_full_name = evt.payload?.telegram_full_name || this.user.telegram_full_name || '';
+          }
+          this.toast('Xác thực Bot Telegram thành công! Tài khoản đã được mở khóa.', 'success');
+          if (window.location.pathname === '/verify-telegram') {
+            this.shellMounted = false;
+            this.go('/tasks');
+          }
+        }
+        if (evt.type === 'telegram_unverified') {
+          if (this.user && this.user.role !== 'admin') {
+            this.user.telegram_verified = false;
+            this.shellMounted = false;
+            this.toast('Tài khoản cần xác thực lại qua Bot Telegram', 'warning');
+            this.go('/verify-telegram');
           }
         }
         if (evt.type === 'chat_message' && window.location.pathname !== '/support') {

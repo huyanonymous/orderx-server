@@ -1,7 +1,7 @@
 // OrderX v4 User App Entry & Instant Router (Admin lives strictly at /admin.html)
 import { OX } from './core.js';
 import { renderGuide, renderLanding, renderLogin, renderRegister } from './views-public.js';
-import { renderBankInfo, renderHistory, renderProfile, renderReferrals, renderSupport, renderTaskDetail, renderTasks, renderWithdrawals } from './views-user.js';
+import { renderBankInfo, renderHistory, renderProfile, renderReferrals, renderSupport, renderTaskDetail, renderTasks, renderVerifyTelegram, renderWithdrawals } from './views-user.js';
 
 const root = document.getElementById('app');
 
@@ -46,15 +46,24 @@ async function renderRoute(pathname, push = false) {
   if (cleanPath === '/' || cleanPath === '/home') return renderLanding(root);
   if (cleanPath === '/guide' || cleanPath === '/huong-dan') return renderGuide(root);
   if (cleanPath === '/login') {
-    if (OX.user) return renderRoute(OX.user.role === 'admin' ? '/admin' : '/tasks', true);
+    if (OX.user) return renderRoute(OX.user.role === 'admin' ? '/admin' : (OX.needsTelegramVerify() ? '/verify-telegram' : '/tasks'), true);
     return renderLogin(root);
   }
   if (cleanPath === '/register') {
-    if (OX.user) return renderRoute('/tasks', true);
+    if (OX.user) return renderRoute(OX.needsTelegramVerify() ? '/verify-telegram' : '/tasks', true);
     return renderRegister(root);
   }
 
   if (!OX.user) return renderRoute('/login', true);
+
+  if (cleanPath === '/verify-telegram') {
+    if (!OX.needsTelegramVerify()) return renderRoute(OX.user.role === 'admin' ? '/admin' : '/tasks', true);
+    return renderVerifyTelegram(root);
+  }
+
+  if (OX.needsTelegramVerify()) {
+    return renderRoute('/verify-telegram', true);
+  }
 
   if (cleanPath === '/tasks') return renderTasks(root);
   const mTask = cleanPath.match(/^\/tasks?\/(\d+)$/);

@@ -313,8 +313,12 @@ export function renderLogin(root) {
       }
       OX.toast('Đăng nhập thành công', 'success');
       OX.startRealtime();
-      OX.go('/tasks');
-      OX.maybeShowEntryPopup(false);
+      if (OX.needsTelegramVerify()) {
+        OX.go('/verify-telegram');
+      } else {
+        OX.go('/tasks');
+        OX.maybeShowEntryPopup(false);
+      }
     } catch (err) {
       OX.toast(err.message, 'error');
       btn.disabled = false;
@@ -382,10 +386,14 @@ export function renderRegister(root) {
         OX.ranks = me.ranks || {};
         OX.latestEventId = Number(me.latest_event_id || 0);
       }
-      OX.toast('Tạo tài khoản thành công', 'success');
+      OX.toast(OX.needsTelegramVerify() ? 'Tạo tài khoản thành công — vui lòng xác thực Bot Telegram' : 'Tạo tài khoản thành công', 'success');
       OX.startRealtime();
-      OX.go('/tasks');
-      OX.maybeShowEntryPopup(false);
+      if (OX.needsTelegramVerify()) {
+        OX.go('/verify-telegram');
+      } else {
+        OX.go('/tasks');
+        OX.maybeShowEntryPopup(false);
+      }
     } catch (err) {
       OX.toast(err.message, 'error');
       btn.disabled = false;
