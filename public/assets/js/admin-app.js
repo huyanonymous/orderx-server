@@ -1022,6 +1022,15 @@ async function viewBot(view) {
             </div>
             <div style="margin-top:8px;display:flex;justify-content:flex-end"><button type="submit" class="btn btn-secondary btn-sm">Lưu Group yêu cầu</button></div>
           </form>
+
+          <form id="f-purge-grp" style="margin-top:14px;padding:12px;border-radius:8px;background:var(--danger-bg);border:1px solid var(--danger-border)">
+            <div style="font-size:.8125rem;font-weight:700;color:var(--danger);margin-bottom:4px">Dọn xóa tin nhắn cũ trong Group (/delete [id_group])</div>
+            <div class="text-secondary" style="font-size:.78rem;margin-bottom:8px">Yêu cầu đã thêm Bot làm <strong>Quản trị viên có quyền Xóa tin nhắn</strong> trong nhóm. Có thể gõ trực tiếp <code>/delete [id_group]</code> trong Telegram hoặc chạy ngay tại đây.</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <input id="pg-id" class="input mono" style="flex:1;min-width:190px;background:var(--surface)" value="${ADM.esc(s.telegram_group_chat_id || '')}" placeholder="Nhập ID Group (-100...)" required>
+              <button type="submit" id="pg-btn" class="btn btn-danger btn-sm">Xóa tin nhắn trong Group</button>
+            </div>
+          </form>
         </div>
       </div>
 
@@ -1031,6 +1040,7 @@ async function viewBot(view) {
           <table class="ox-table">
             <thead><tr><th>Lệnh</th><th>Phạm vi</th><th>Tác dụng</th></tr></thead>
             <tbody>
+              <tr><td class="mono">/delete [id_group]</td><td>Admin DM / Group</td><td>Xóa hàng loạt tin nhắn cũ trong nhóm (Bot cần quyền Admin xóa tin)</td></tr>
               <tr><td class="mono">/setjoin [link]</td><td>Tại Group</td><td>Thêm Group hiện tại vào danh sách bắt buộc join khi xác thực</td></tr>
               <tr><td class="mono">/deljoin</td><td>Tại Group / Admin</td><td>Gỡ Group khỏi danh sách bắt buộc join</td></tr>
               <tr><td class="mono">/listjoin</td><td>Group / Admin</td><td>Xem toàn bộ các Group đang bắt buộc join</td></tr>
@@ -1096,6 +1106,19 @@ async function viewBot(view) {
       ADM.toast(res.message, 'success');
       viewBot(view);
     } catch (err) { ADM.toast(err.message, 'error'); }
+  });
+  document.getElementById('f-purge-grp')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const cid = document.getElementById('pg-id').value.trim();
+    if (!confirm(`Xác nhận quét xóa toàn bộ tin nhắn gần đây trong Group ${cid}? Thao tác này không thể hoàn tác!`)) return;
+    const btn = document.getElementById('pg-btn');
+    btn.disabled = true;
+    btn.textContent = 'Đang quét xóa...';
+    try {
+      const res = await ADM.api('/api/admin/telegram/purge-group', { method: 'POST', body: { chat_id: cid, max_scan: 2500 } });
+      ADM.toast(res.message, 'success');
+    } catch (err) { ADM.toast(err.message, 'error'); }
+    finally { btn.disabled = false; btn.textContent = 'Xóa tin nhắn trong Group'; }
   });
   view.querySelectorAll('[data-delgrp]').forEach((b) => b.addEventListener('click', async () => {
     const cid = b.dataset.delgrp;

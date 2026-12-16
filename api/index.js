@@ -68,6 +68,7 @@ import {
   getRequiredGroups,
   getTelegramConfig,
   handleTelegramWebhook,
+  purgeGroupMessages,
   registerBotCommands,
   registerBotWebhook,
   sendAdminTelegramMessage,
@@ -1474,6 +1475,20 @@ export default async function handler(req, res) {
           return list;
         });
         return json(res, 200, { groups, message: 'Đã gỡ group khỏi danh sách yêu cầu tham gia' });
+      }
+
+      if (routePath === '/admin/telegram/purge-group' && method === 'POST') {
+        const d = await readJson(req);
+        const tgCfg = getTelegramConfig(state.sync_settings);
+        const targetId = String(d.chat_id || tgCfg.groupChatId || '').trim();
+        const maxScan = Math.max(100, Math.min(5000, Number(d.max_scan || 2500)));
+        const startMessageId = Math.max(0, Number(d.start_message_id || 0));
+        const resPurge = await purgeGroupMessages(tgCfg.token, targetId, { startMessageId, maxScan });
+        return json(res, 200, {
+          ok: true,
+          result: resPurge,
+          message: `Đã quét xóa ${resPurge.scanned_ids.toLocaleString('vi-VN')} ID (#${resPurge.start_id} → #${resPurge.oldest_id}) trong nhóm "${resPurge.title}" (${resPurge.elapsed_ms}ms).`,
+        });
       }
 
       const mResetTg = routePath.match(/^\/admin\/users\/(\d+)\/reset-telegram$/);
